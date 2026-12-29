@@ -230,6 +230,8 @@ const sentinel = {
   speed: 62,
   alertSpeed: 108,
   state: "patrol", // "patrol" | "investigate" | "alert"
+  pattern: "sweep", // "sweep" | "guard-center" | "dash-pause"
+  patternTimer: 0,
   noiseX: 680,
   stateTimer: 0,
   hearingRange: 185,
@@ -332,12 +334,15 @@ function resetTutorial() {
 
 function loadNextPuzzle() {
   currentLevel += 1;
-  // Scale enemy difficulty & tighten timing per level
-  sentinel.speed = Math.min(130, 62 + (currentLevel - 1) * 18);
-  sentinel.alertSpeed = Math.min(185, 108 + (currentLevel - 1) * 22);
-  sentinel.hearingRange = Math.min(280, 185 + (currentLevel - 1) * 25);
-  shaft.holdRequired = Math.max(0.45, 0.9 - (currentLevel - 1) * 0.1);
-  levelTimeLeft = Math.max(45, 90 - (currentLevel - 1) * 12);
+  // Scale enemy difficulty, penumbra cycle speed, patrol pattern & tighten timing per level
+  sentinel.speed = Math.min(140, 62 + (currentLevel - 1) * 20);
+  sentinel.alertSpeed = Math.min(195, 108 + (currentLevel - 1) * 24);
+  sentinel.hearingRange = Math.min(290, 185 + (currentLevel - 1) * 26);
+  const patterns = ["sweep", "guard-center", "dash-pause"];
+  sentinel.pattern = patterns[(currentLevel - 1) % patterns.length];
+  penumbraFront.creepRate = Math.min(0.065, 0.018 + (currentLevel - 1) * 0.012);
+  shaft.holdRequired = Math.max(0.4, 0.9 - (currentLevel - 1) * 0.12);
+  levelTimeLeft = Math.max(35, 90 - (currentLevel - 1) * 15);
   shaft.splitLanes = currentLevel >= 2;
   shaft.dualDone1 = false;
   shaft.dualDone2 = false;
@@ -871,9 +876,22 @@ function update(dt) {
   }
 
   if (sentinel.state === "patrol") {
-    sentinel.x += sentinel.facing * sentinel.speed * dt;
-    if (sentinel.x <= 115) sentinel.facing = 1;
-    if (sentinel.x >= WIDTH - 115) sentinel.facing = -1;
+    sentinel.patternTimer += dt;
+    if (sentinel.pattern === "guard-center") {
+      sentinel.x += sentinel.facing * sentinel.speed * 1.1 * dt;
+      if (sentinel.x <= SHAFT_LEFT - 110) sentinel.facing = 1;
+      if (sentinel.x >= SHAFT_RIGHT + 110) sentinel.facing = -1;
+    } else if (sentinel.pattern === "dash-pause") {
+      const cycle = sentinel.patternTimer % 2.4;
+      const moveMult = cycle < 1.5 ? 1.55 : 0; // quick dash, then brief listen pause
+      sentinel.x += sentinel.facing * sentinel.speed * moveMult * dt;
+      if (sentinel.x <= 115) sentinel.facing = 1;
+      if (sentinel.x >= WIDTH - 115) sentinel.facing = -1;
+    } else {
+      sentinel.x += sentinel.facing * sentinel.speed * dt;
+      if (sentinel.x <= 115) sentinel.facing = 1;
+      if (sentinel.x >= WIDTH - 115) sentinel.facing = -1;
+    }
   } else {
     const dx = sentinel.noiseX - sentinel.x;
     if (Math.abs(dx) > 8) {
