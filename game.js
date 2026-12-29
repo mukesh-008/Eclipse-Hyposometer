@@ -133,6 +133,10 @@ const hypsometer = {
     umbra: { x: 64, y: HEIGHT - 42, w: 170, h: 12 },
     penumbra: { x: WIDTH - 234, y: HEIGHT - 42, w: 170, h: 12 },
   },
+  switches: {
+    umbraAuto: { x: 312, y: FLOOR_Y - 18, on: false, label: "U-AUTO" },
+    penumbraAuto: { x: WIDTH - 312, y: FLOOR_Y - 18, on: false, label: "P-AUTO" },
+  },
 };
 
 function updateSliderFromMouse(name, mx) {
@@ -325,6 +329,14 @@ window.addEventListener("keydown", (e) => {
   if (e.code === "KeyH") {
     toggleHide();
   }
+  if (e.code === "Digit1") {
+    hypsometer.switches.umbraAuto.on = !hypsometer.switches.umbraAuto.on;
+    showStatus(`Umbra auto-track ${hypsometer.switches.umbraAuto.on ? "ON" : "OFF"}`);
+  }
+  if (e.code === "Digit2") {
+    hypsometer.switches.penumbraAuto.on = !hypsometer.switches.penumbraAuto.on;
+    showStatus(`Penumbra auto-track ${hypsometer.switches.penumbraAuto.on ? "ON" : "OFF"}`);
+  }
   if (e.code === "Enter" && tutorial.completed) resetTutorial();
 });
 
@@ -386,6 +398,17 @@ canvas.addEventListener("mousedown", (e) => {
     const estAlt = Math.round(1475 - ((shaft.targetY - shaft.minY) / (shaft.maxY - shaft.minY)) * 110);
     showStatus(`Capsule moving to elevation ~${estAlt} m`);
     return;
+  }
+
+  // Check if clicking interactive hypsometer toggle switches
+  for (const key of ["umbraAuto", "penumbraAuto"]) {
+    const sw = hypsometer.switches[key];
+    if (Math.hypot(pos.x - sw.x, pos.y - sw.y) < 20) {
+      sw.on = !sw.on;
+      player.interactPulse = 0.9;
+      showStatus(`${key === "umbraAuto" ? "Umbra" : "Penumbra"} switch ${sw.on ? "ON (auto-track)" : "OFF (manual)"}`);
+      return;
+    }
   }
 
   // Check if clicking left (Umbra) or right (Penumbra) console pedestal
@@ -555,6 +578,14 @@ function update(dt) {
   // Gently drift the eclipse target over time
   hypsometer.targetUmbra = 50 + Math.sin(elapsedTime * 0.22) * 18;
   hypsometer.targetPenumbra = 50 + Math.cos(elapsedTime * 0.17) * 20;
+
+  // Interactive auto-track switches gently guide devices toward eclipse target
+  if (hypsometer.switches.umbraAuto.on) {
+    hypsometer.umbra += (hypsometer.targetUmbra - hypsometer.umbra) * Math.min(1, dt * 3.5);
+  }
+  if (hypsometer.switches.penumbraAuto.on) {
+    hypsometer.penumbra += (hypsometer.targetPenumbra - hypsometer.penumbra) * Math.min(1, dt * 3.5);
+  }
 
   const uErr = Math.abs(hypsometer.umbra - hypsometer.targetUmbra) / 100;
   const pErr = Math.abs(hypsometer.penumbra - hypsometer.targetPenumbra) / 100;
@@ -1159,6 +1190,8 @@ function drawCentralWalkway() {
   const penumbraAngle = -2.2 - (hypsometer.penumbra / 100) * 0.9;
   drawConsolePedestal(360, FLOOR_Y, umbraAngle, "UMBRA");
   drawConsolePedestal(WIDTH - 360, FLOOR_Y, penumbraAngle, "PENUMBRA");
+  drawSwitch(hypsometer.switches.umbraAuto, "1");
+  drawSwitch(hypsometer.switches.penumbraAuto, "2");
 
   // Support pillars beneath walkway
   ctx.fillStyle = "#141d2e";
@@ -1292,6 +1325,39 @@ function drawRestrictedZones() {
 
     ctx.restore();
   }
+}
+
+function drawSwitch(sw, hotkey) {
+  ctx.save();
+  // Switch plate
+  ctx.fillStyle = "#1e293b";
+  ctx.strokeStyle = sw.on ? "#4ade80" : "#b88948";
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.roundRect(sw.x - 10, sw.y - 14, 20, 28, 4);
+  ctx.fill();
+  ctx.stroke();
+
+  // Lever arm
+  ctx.strokeStyle = sw.on ? "#86efac" : "#f59e0b";
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(sw.x, sw.y);
+  ctx.lineTo(sw.x + (sw.on ? 4 : -4), sw.y + (sw.on ? -9 : 9));
+  ctx.stroke();
+
+  // Status LED dot
+  ctx.fillStyle = sw.on ? "#4ade80" : "#64748b";
+  ctx.beginPath();
+  ctx.arc(sw.x, sw.y - 10, 2.2, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Label below
+  ctx.fillStyle = sw.on ? "rgba(134, 239, 172, 0.85)" : "rgba(180, 200, 225, 0.6)";
+  ctx.font = "600 8px system-ui, sans-serif";
+  ctx.textAlign = "center";
+  ctx.fillText(`${sw.label} [${hotkey}]`, sw.x, FLOOR_Y + 14);
+  ctx.restore();
 }
 
 function drawConsolePedestal(x, floorY, angleRad, label) {
