@@ -160,6 +160,13 @@ let statusTimer = 0;
 let alertLevel = 0;    // 0..100
 let currentLevel = 1;  // Observatory calibration level
 
+// Creeping solar penumbra shadow front (gradually covers observatory from edges)
+const penumbraFront = {
+  coverage: 0.08,   // 0..0.72 fraction of each side
+  creepRate: 0.018, // creeps inward per second
+  pushBackRate: 0.045,
+};
+
 // Controlled tutorial room state
 const tutorial = {
   active: true,
@@ -501,7 +508,9 @@ function update(dt) {
     shaft.inZone = dist <= 13;
 
     if (shaft.inZone) {
-      shaft.holdTime += dt;
+      // Deep creeping penumbra slows measurement rate slightly
+      const shadowPenalty = 1 - penumbraFront.coverage * 0.45;
+      shaft.holdTime += dt * Math.max(0.55, shadowPenalty);
       if (shaft.holdTime >= shaft.holdRequired) {
         activeStep.completed = true;
         shaft.holdTime = 0;
@@ -524,7 +533,14 @@ function update(dt) {
     shaft.inZone = false;
   }
 
-  // Alert meter rises slowly when beam is far out of alignment or player presses against locked gates
+  // Creeping solar penumbra: advances when uncalibrated, recedes slowly when beam is locked
+  if (hypsometer.calibrated) {
+    penumbraFront.coverage = Math.max(0.05, penumbraFront.coverage - penumbraFront.pushBackRate * dt);
+  } else {
+    penumbraFront.coverage = Math.min(0.68, penumbraFront.coverage + penumbraFront.creepRate * dt);
+  }
+
+  // Alert meter rises slowly when beam is far out of alignment or penumbra closes in
   let nearLockedGate = false;
   if (!isRestrictedUnlocked()) {
     for (const zone of RESTRICTED_ZONES) {
@@ -1631,6 +1647,33 @@ function drawHypsometerPanel() {
   );
 }
 
+function drawCreepingPenumbra() {
+  const shadowW = WIDTH * 0.5 * penumbraFront.coverage;
+  if (shadowW <= 2) return;
+
+  ctx.save();
+
+  // Left creeping shadow veil
+  const leftGrad = ctx.createLinearGradient(0, 0, shadowW + 48, 0);
+  leftGrad.addColorStop(0, "rgba(4, 7, 16, 0.78)");
+  leftGrad.addColorStop(0.75, "rgba(10, 14, 28, 0.48)");
+  leftGrad.addColorStop(0.92, "rgba(217, 119, 6, 0.14)");
+  leftGrad.addColorStop(1, "rgba(217, 119, 6, 0)");
+  ctx.fillStyle = leftGrad;
+  ctx.fillRect(0, 62, shadowW + 48, HEIGHT - 62);
+
+  // Right creeping shadow veil
+  const rightGrad = ctx.createLinearGradient(WIDTH, 0, WIDTH - shadowW - 48, 0);
+  rightGrad.addColorStop(0, "rgba(4, 7, 16, 0.78)");
+  rightGrad.addColorStop(0.75, "rgba(10, 14, 28, 0.48)");
+  rightGrad.addColorStop(0.92, "rgba(217, 119, 6, 0.14)");
+  rightGrad.addColorStop(1, "rgba(217, 119, 6, 0)");
+  ctx.fillStyle = rightGrad;
+  ctx.fillRect(WIDTH - shadowW - 48, 62, shadowW + 48, HEIGHT - 62);
+
+  ctx.restore();
+}
+
 function render() {
   ctx.clearRect(0, 0, WIDTH, HEIGHT);
 
@@ -1644,6 +1687,7 @@ function render() {
   drawCentralWalkway();
   drawPlayer();
   drawDustMotes();
+  drawCreepingPenumbra();
   drawMouseEffects();
   drawHUD();
   drawHypsometerPanel();
