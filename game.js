@@ -157,6 +157,8 @@ const mouse = {
 
 let statusMessage = "";
 let statusTimer = 0;
+let alertLevel = 0;    // 0..100
+let currentLevel = 1;  // Observatory calibration level
 
 function showStatus(text) {
   statusMessage = text;
@@ -447,7 +449,8 @@ function update(dt) {
           showStatus(`Elevation step ${activeStep.id} detected! Next: ${next.label}`);
         } else {
           shaft.allComplete = true;
-          showStatus("All vertical shaft elevation steps detected!");
+          currentLevel += 1;
+          showStatus(`Level complete! Advancing to Level ${currentLevel}`);
         }
       }
     } else {
@@ -456,6 +459,23 @@ function update(dt) {
   } else {
     shaft.inZone = false;
   }
+
+  // Alert meter rises slowly when beam is far out of alignment or player presses against locked gates
+  let nearLockedGate = false;
+  if (!isRestrictedUnlocked()) {
+    for (const zone of RESTRICTED_ZONES) {
+      if (Math.abs(player.y - zone.y) < 18 && Math.abs(player.x - zone.gateX) < 30) {
+        nearLockedGate = true;
+      }
+    }
+  }
+  const targetAlert = nearLockedGate
+    ? 85
+    : hypsometer.calibrated
+      ? 0
+      : Math.max(0, (0.65 - hypsometer.lockQuality) * 110);
+  alertLevel += (targetAlert - alertLevel) * Math.min(1, dt * (nearLockedGate ? 3.5 : 1.5));
+  alertLevel = Math.max(0, Math.min(100, alertLevel));
 
   // Drift dust motes
   for (const mote of dustMotes) {
@@ -1261,47 +1281,111 @@ function drawDustMotes() {
 }
 
 function drawHUD() {
-  ctx.fillStyle = "rgba(230, 236, 245, 0.72)";
-  ctx.font = "500 13px system-ui, sans-serif";
+  // Compact telemetry bar across top of observatory
+  ctx.fillStyle = "rgba(8, 13, 24, 0.72)";
+  ctx.fillRect(0, 0, WIDTH, 62);
+  ctx.strokeStyle = "rgba(184, 137, 72, 0.35)";
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(0, 62);
+  ctx.lineTo(WIDTH, 62);
+  ctx.stroke();
+
+  // Title & Current Level (left)
+  ctx.fillStyle = "rgba(230, 236, 245, 0.9)";
+  ctx.font = "600 13px system-ui, sans-serif";
   ctx.textAlign = "left";
-  ctx.fillText("ECLIPSE HYPSOMETER  •  OBSERVATORY DECK", 22, 28);
+  ctx.fillText("ECLIPSE HYPSOMETER", 20, 24);
 
-  ctx.fillStyle = "rgba(170, 190, 215, 0.65)";
-  ctx.textAlign = "right";
-  ctx.fillText("A/D: Move  •  W/S: Climb  •  R/F: Shaft  •  Q/E & Z/C: Align", WIDTH - 22, 28);
+  ctx.fillStyle = "#facc15";
+  ctx.font = "600 11px system-ui, sans-serif";
+  ctx.fillText(`LVL ${currentLevel}`, 182, 24);
 
-  // Shaft elevation step indicators (top-left)
-  ctx.fillStyle = "rgba(180, 200, 225, 0.72)";
+  // Elevation Progress dots & label
+  const doneCount = shaft.steps.filter((s) => s.completed).length;
+  ctx.fillStyle = "rgba(180, 200, 225, 0.8)";
   ctx.font = "500 11px system-ui, sans-serif";
-  ctx.textAlign = "left";
-  ctx.fillText("SHAFT STEPS:", 22, 50);
+  ctx.fillText(`ELEVATION ${doneCount}/${shaft.steps.length}`, 20, 47);
   for (let i = 0; i < shaft.steps.length; i++) {
     const step = shaft.steps[i];
-    const cx = 108 + i * 20;
+    const cx = 114 + i * 16;
     ctx.fillStyle = step.completed
       ? "#4ade80"
       : !shaft.allComplete && i === shaft.activeIndex
         ? "#facc15"
         : "#334155";
     ctx.beginPath();
-    ctx.arc(cx, 46, 5, 0, Math.PI * 2);
+    ctx.arc(cx, 43, 4.5, 0, Math.PI * 2);
     ctx.fill();
   }
 
+  // Alignment Accuracy readout (center-left)
+  const accPct = Math.round(hypsometer.lockQuality * 100);
+  ctx.fillStyle = "rgba(180, 200, 225, 0.78)";
+  ctx.font = "500 11px system-ui, sans-serif";
+  ctx.textAlign = "center";
+  ctx.fillText("ALIGNMENT", 360, 22);
+  ctx.fillStyle = hypsometer.calibrated ? "#4ade80" : "#7dd3fc";
+  ctx.font = "700 16px system-ui, sans-serif";
+  ctx.fillText(`${accPct}%`, 360, 46);
+
+  // Mission Timer (center)
+  const mins = Math.floor(elapsedTime / 60);
+  const secs = Math.floor(elapsedTime % 60);
+  const timeStr = `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+  ctx.fillStyle = "rgba(180, 200, 225, 0.78)";
+  ctx.font = "500 11px system-ui, sans-serif";
+  ctx.fillText("TIME", WIDTH / 2, 22);
+  ctx.fillStyle = "#e6ecf5";
+  ctx.font = "700 16px system-ui, sans-serif";
+  ctx.fillText(timeStr, WIDTH / 2, 46);
+
+  // Alert Meter bar (center-right)
+  const alertX = 555;
+  const alertW = 110;
+  ctx.fillStyle = "rgba(180, 200, 225, 0.78)";
+  ctx.font = "500 11px system-ui, sans-serif";
+  ctx.textAlign = "left";
+  ctx.fillText(`ALERT ${Math.round(alertLevel)}%`, alertX, 22);
+
+  ctx.fillStyle = "rgba(15, 23, 42, 0.9)";
+  ctx.strokeStyle = "rgba(100, 116, 139, 0.5)";
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.roundRect(alertX, 32, alertW, 12, 4);
+  ctx.fill();
+  ctx.stroke();
+
+  const alertColor = alertLevel >= 70 ? "#ef4444" : alertLevel >= 35 ? "#f59e0b" : "#4ade80";
+  const fillW = (alertLevel / 100) * alertW;
+  if (fillW > 2) {
+    ctx.fillStyle = alertColor;
+    ctx.beginPath();
+    ctx.roundRect(alertX, 32, fillW, 12, 4);
+    ctx.fill();
+  }
+
+  // Compact controls hint (right)
+  ctx.fillStyle = "rgba(170, 190, 215, 0.65)";
+  ctx.font = "500 10px system-ui, sans-serif";
+  ctx.textAlign = "right";
+  ctx.fillText("A/D: Move • W/S: Climb • R/F: Shaft", WIDTH - 20, 24);
+  ctx.fillText("Q/E: Umbra • Z/C: Penumbra • Space: Jump", WIDTH - 20, 44);
+
   if (statusTimer > 0 && statusMessage) {
     const alpha = Math.min(1, statusTimer * 1.2);
-    ctx.fillStyle = `rgba(17, 24, 39, ${(alpha * 0.85).toFixed(2)})`;
+    ctx.fillStyle = `rgba(17, 24, 39, ${(alpha * 0.9).toFixed(2)})`;
     ctx.strokeStyle = `rgba(184, 137, 72, ${(alpha * 0.9).toFixed(2)})`;
     ctx.lineWidth = 1.5;
     ctx.beginPath();
-    ctx.roundRect(WIDTH / 2 - 180, 48, 360, 32, 6);
+    ctx.roundRect(WIDTH / 2 - 190, 74, 380, 30, 6);
     ctx.fill();
     ctx.stroke();
 
     ctx.fillStyle = `rgba(255, 232, 185, ${alpha.toFixed(2)})`;
-    ctx.font = "500 13px system-ui, sans-serif";
+    ctx.font = "500 12px system-ui, sans-serif";
     ctx.textAlign = "center";
-    ctx.fillText(statusMessage, WIDTH / 2, 68);
+    ctx.fillText(statusMessage, WIDTH / 2, 93);
   }
 }
 
