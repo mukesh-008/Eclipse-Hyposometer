@@ -175,6 +175,8 @@ let statusMessage = "";
 let statusTimer = 0;
 let alertLevel = 0;    // 0..100
 let currentLevel = 1;  // Observatory calibration level
+let levelTimeLeft = 90; // Tighter countdown per level (seconds)
+let score = 0;         // Player score
 
 // Sound-sensitive sentinel patrolling the central walkway
 const sentinel = {
@@ -286,6 +288,12 @@ function resetTutorial() {
 
 function loadNextPuzzle() {
   currentLevel += 1;
+  // Scale enemy difficulty & tighten timing per level
+  sentinel.speed = Math.min(130, 62 + (currentLevel - 1) * 18);
+  sentinel.alertSpeed = Math.min(185, 108 + (currentLevel - 1) * 22);
+  sentinel.hearingRange = Math.min(280, 185 + (currentLevel - 1) * 25);
+  shaft.holdRequired = Math.max(0.45, 0.9 - (currentLevel - 1) * 0.1);
+  levelTimeLeft = Math.max(45, 90 - (currentLevel - 1) * 12);
   shaft.splitLanes = currentLevel >= 2;
   shaft.dualDone1 = false;
   shaft.dualDone2 = false;
@@ -674,6 +682,13 @@ function update(dt) {
     }
   }
 
+  if (!shaft.allComplete) {
+    levelTimeLeft = Math.max(0, levelTimeLeft - dt);
+    if (levelTimeLeft === 0 && statusTimer <= 0) {
+      showStatus("Time expired! Press N to retry with fresh timer.");
+    }
+  }
+
   // Update vertical shaft capsule elevation (R/F left lane, T/G right lane in Level 2+)
   if (keys.capsuleUp) {
     shaft.targetY = Math.max(shaft.minY, shaft.targetY - shaft.moveSpeed * dt);
@@ -714,15 +729,18 @@ function update(dt) {
         activeStep.completed = true;
         shaft.holdTime = 0;
         shaft.inZone = false;
+        score += 150;
         player.interactPulse = 1;
         if (shaft.activeIndex < shaft.steps.length - 1) {
           shaft.activeIndex += 1;
           const next = shaft.steps[shaft.activeIndex];
-          showStatus(`Elevation step ${activeStep.id} detected! Next: ${next.label}`);
+          showStatus(`Step ${activeStep.id} detected! +150 pts • Next: ${next.label}`);
         } else {
           shaft.allComplete = true;
+          const bonus = Math.round(levelTimeLeft * 5);
+          score += bonus;
           currentLevel += 1;
-          showStatus(`Level complete! Advancing to Level ${currentLevel}`);
+          showStatus(`Level complete! +${bonus} time bonus • Advancing to LVL ${currentLevel}`);
         }
       }
     } else {
@@ -800,6 +818,19 @@ function update(dt) {
       const spd = sentinel.state === "alert" ? sentinel.alertSpeed : sentinel.speed * 1.3;
       sentinel.x += sentinel.facing * spd * dt;
     }
+  }
+
+  // Player–Sentinel direct collision detection (when not hidden)
+  if (!player.isHidden && Math.abs(player.y - sentinel.y) < 30 && Math.abs(player.x - sentinel.x) < 24) {
+    const pushDir = player.x >= sentinel.x ? 1 : -1;
+    player.x = Math.max(70, Math.min(WIDTH - 70, sentinel.x + pushDir * 38));
+    player.vx = 0;
+    player.targetX = null;
+    alertLevel = Math.min(100, alertLevel + 35);
+    score = Math.max(0, score - 50);
+    sentinel.state = "alert";
+    sentinel.stateTimer = 3.0;
+    if (statusTimer <= 0) showStatus("Sentinel collision! -50 pts • Use Shift/H to evade");
   }
 
   // Alert meter rises slowly when beam is far out of alignment or penumbra closes in
@@ -1752,14 +1783,14 @@ function drawHUD() {
   ctx.font = "700 16px system-ui, sans-serif";
   ctx.fillText(`${accPct}%`, 360, 46);
 
-  // Mission Timer (center)
-  const mins = Math.floor(elapsedTime / 60);
-  const secs = Math.floor(elapsedTime % 60);
+  // Mission Countdown Timer (center)
+  const mins = Math.floor(levelTimeLeft / 60);
+  const secs = Math.floor(levelTimeLeft % 60);
   const timeStr = `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
   ctx.fillStyle = "rgba(180, 200, 225, 0.78)";
   ctx.font = "500 11px system-ui, sans-serif";
-  ctx.fillText("TIME", WIDTH / 2, 22);
-  ctx.fillStyle = "#e6ecf5";
+  ctx.fillText("TIME LEFT", WIDTH / 2, 22);
+  ctx.fillStyle = levelTimeLeft <= 15 ? "#ef4444" : levelTimeLeft <= 30 ? "#facc15" : "#e6ecf5";
   ctx.font = "700 16px system-ui, sans-serif";
   ctx.fillText(timeStr, WIDTH / 2, 46);
 
@@ -1788,12 +1819,15 @@ function drawHUD() {
     ctx.fill();
   }
 
-  // Compact controls hint (right)
+  // Compact controls hint & Score (right)
+  ctx.fillStyle = "#facc15";
+  ctx.font = "700 12px system-ui, sans-serif";
+  ctx.textAlign = "right";
+  ctx.fillText(`SCORE: ${score}`, WIDTH - 20, 22);
+
   ctx.fillStyle = "rgba(170, 190, 215, 0.65)";
   ctx.font = "500 10px system-ui, sans-serif";
-  ctx.textAlign = "right";
-  ctx.fillText("A/D: Move • W/S: Climb • R/F: Shaft", WIDTH - 20, 24);
-  ctx.fillText("Q/E: Umbra • Z/C: Penumbra • Space: Jump", WIDTH - 20, 44);
+  ctx.fillText("A/D: Move • W/S: Climb • R/F: Shaft • N: Next Lvl", WIDTH - 20, 44);
 
   // Tutorial objective banner (just below the top telemetry HUD)
   if (tutorial.active) {
