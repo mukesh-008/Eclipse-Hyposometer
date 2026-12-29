@@ -356,10 +356,9 @@ function update(dt) {
     if (player.isMoving) player.walkCycle += dt * 9;
   } else {
     // Horizontal movement
+    const prevX = player.x;
     player.vx = dir * player.speed;
     player.x += player.vx * dt;
-    player.x = Math.max(76, Math.min(WIDTH - 76, player.x));
-    clampToRestrictedZones();
 
     if (dir !== 0) {
       player.facing = dir;
@@ -399,6 +398,8 @@ function update(dt) {
         break;
       }
     }
+
+    resolveCollisions(prevX, prevY);
   }
 
   // Update hypsometer device alignment via keyboard
@@ -924,6 +925,72 @@ const RESTRICTED_ZONES = [
 
 function isRestrictedUnlocked() {
   return hypsometer.calibrated || shaft.allComplete;
+}
+
+// Player sprite hitbox dimensions (centered horizontally on player.x, bottom at player.y)
+const PLAYER_HALF_W = 11;
+const PLAYER_HEIGHT = 48;
+
+function resolveCollisions(prevX, prevY) {
+  // 1. Outer masonry walls
+  const minX = 52 + PLAYER_HALF_W;
+  const maxX = WIDTH - 52 - PLAYER_HALF_W;
+  if (player.x < minX) {
+    player.x = minX;
+    player.vx = 0;
+  } else if (player.x > maxX) {
+    player.x = maxX;
+    player.vx = 0;
+  }
+
+  // 2. Solid hypsometer console pedestals (UMBRA & PENUMBRA on main walkway)
+  const devices = [
+    { x: 360 - 18, y: FLOOR_Y - 36, w: 36, h: 36, name: "UMBRA device" },
+    { x: WIDTH - 360 - 18, y: FLOOR_Y - 36, w: 36, h: 36, name: "PENUMBRA device" },
+  ];
+  for (const d of devices) {
+    const pLeft = player.x - PLAYER_HALF_W;
+    const pRight = player.x + PLAYER_HALF_W;
+    const pTop = player.y - PLAYER_HEIGHT;
+    const pBottom = player.y;
+
+    const overlapX = pRight > d.x && pLeft < d.x + d.w;
+    const overlapY = pBottom > d.y && pTop < d.y + d.h;
+    if (overlapX && overlapY) {
+      // Landing on top of a device when falling
+      if (player.vy >= 0 && prevY <= d.y + 6) {
+        player.y = d.y;
+        player.vy = 0;
+        player.isGrounded = true;
+      } else if (prevX < d.x + d.w / 2) {
+        player.x = d.x - PLAYER_HALF_W;
+        player.vx = 0;
+        player.targetX = null;
+      } else {
+        player.x = d.x + d.w + PLAYER_HALF_W;
+        player.vx = 0;
+        player.targetX = null;
+      }
+    }
+  }
+
+  // 3. Central vertical shaft rails above the main bridge deck
+  if (player.y < FLOOR_Y - 8 && !player.isClimbing) {
+    const railLeft = SHAFT_LEFT - 10;
+    const railRight = SHAFT_RIGHT + 10;
+    if (player.x + PLAYER_HALF_W > railLeft && player.x - PLAYER_HALF_W < railRight) {
+      if (prevX <= SHAFT_X) {
+        player.x = railLeft - PLAYER_HALF_W;
+      } else {
+        player.x = railRight + PLAYER_HALF_W;
+      }
+      player.vx = 0;
+      player.targetX = null;
+    }
+  }
+
+  // 4. Restricted upper balcony gates (when locked)
+  clampToRestrictedZones();
 }
 
 function clampToRestrictedZones() {
