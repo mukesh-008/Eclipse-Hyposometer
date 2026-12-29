@@ -359,6 +359,7 @@ function update(dt) {
     player.vx = dir * player.speed;
     player.x += player.vx * dt;
     player.x = Math.max(76, Math.min(WIDTH - 76, player.x));
+    clampToRestrictedZones();
 
     if (dir !== 0) {
       player.facing = dir;
@@ -901,9 +902,11 @@ function drawCentralWalkway() {
   ctx.fillStyle = "#d1a158";
   ctx.fillRect(SHAFT_LEFT - 14, FLOOR_Y - 2, SHAFT_WIDTH + 28, 4);
 
-  // Instrument pedestals on the main walkway
-  drawConsolePedestal(360, FLOOR_Y);
-  drawConsolePedestal(WIDTH - 360, FLOOR_Y);
+  // Instrument pedestals on the main walkway with rotatable emitter heads
+  const umbraAngle = -0.95 + (hypsometer.umbra / 100) * 0.9;
+  const penumbraAngle = -2.2 - (hypsometer.penumbra / 100) * 0.9;
+  drawConsolePedestal(360, FLOOR_Y, umbraAngle, "UMBRA");
+  drawConsolePedestal(WIDTH - 360, FLOOR_Y, penumbraAngle, "PENUMBRA");
 
   // Support pillars beneath walkway
   ctx.fillStyle = "#141d2e";
@@ -913,17 +916,103 @@ function drawCentralWalkway() {
   }
 }
 
-function drawConsolePedestal(x, floorY) {
+// Restricted upper balcony maintenance zones (unlock when calibrated or all shaft steps complete)
+const RESTRICTED_ZONES = [
+  { id: "west-dome", label: "RESTRICTED", x: 52, endX: 158, y: 215, gateX: 158 },
+  { id: "east-dome", label: "RESTRICTED", x: WIDTH - 158, endX: WIDTH - 52, y: 215, gateX: WIDTH - 158 },
+];
+
+function isRestrictedUnlocked() {
+  return hypsometer.calibrated || shaft.allComplete;
+}
+
+function clampToRestrictedZones() {
+  if (isRestrictedUnlocked()) return;
+  for (const zone of RESTRICTED_ZONES) {
+    if (Math.abs(player.y - zone.y) < 18) {
+      if (zone.id === "west-dome" && player.x < zone.gateX + 10) {
+        player.x = zone.gateX + 10;
+        if (statusTimer <= 0) showStatus("Restricted zone locked — align beam or complete shaft steps");
+      }
+      if (zone.id === "east-dome" && player.x > zone.gateX - 10) {
+        player.x = zone.gateX - 10;
+        if (statusTimer <= 0) showStatus("Restricted zone locked — align beam or complete shaft steps");
+      }
+    }
+  }
+}
+
+function drawRestrictedZones() {
+  const unlocked = isRestrictedUnlocked();
+  for (const zone of RESTRICTED_ZONES) {
+    const w = zone.endX - zone.x;
+    ctx.save();
+
+    // Subtle shaded deck tint
+    ctx.fillStyle = unlocked ? "rgba(74, 222, 128, 0.08)" : "rgba(239, 68, 68, 0.09)";
+    ctx.fillRect(zone.x, zone.y - 44, w, 44);
+
+    // Gate post & caution bar
+    ctx.strokeStyle = unlocked ? "#4ade80" : "#f59e0b";
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(zone.gateX, zone.y);
+    ctx.lineTo(zone.gateX, zone.y - (unlocked ? 12 : 42));
+    ctx.stroke();
+
+    // Status beacon at top of gate
+    ctx.fillStyle = unlocked ? "#4ade80" : "#ef4444";
+    ctx.beginPath();
+    ctx.arc(zone.gateX, zone.y - (unlocked ? 14 : 44), 4, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Small label
+    ctx.fillStyle = unlocked ? "rgba(134, 239, 172, 0.85)" : "rgba(252, 165, 165, 0.82)";
+    ctx.font = "600 9px system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText(unlocked ? "ACCESS OPEN" : "RESTRICTED", zone.x + w / 2, zone.y - 30);
+
+    ctx.restore();
+  }
+}
+
+function drawConsolePedestal(x, floorY, angleRad, label) {
   ctx.fillStyle = "#1f2d42";
   ctx.fillRect(x - 16, floorY - 30, 32, 30);
   ctx.fillStyle = "#a67c44";
   ctx.fillRect(x - 18, floorY - 32, 36, 4);
 
-  // Small illuminated dial
-  ctx.fillStyle = "#67c7ff";
+  // Rotatable brass emitter head / lens
+  ctx.save();
+  ctx.translate(x, floorY - 36);
+  ctx.rotate(angleRad);
+  ctx.fillStyle = "#2b3d59";
+  ctx.strokeStyle = "#d1a158";
+  ctx.lineWidth = 1.5;
   ctx.beginPath();
-  ctx.arc(x, floorY - 18, 5, 0, Math.PI * 2);
+  ctx.roundRect(-8, -7, 22, 14, 3);
   ctx.fill();
+  ctx.stroke();
+
+  // Glowing emitter lens tip
+  ctx.fillStyle = hypsometer.calibrated ? "#facc15" : "#67c7ff";
+  ctx.beginPath();
+  ctx.arc(14, 0, 3.5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
+  // Small illuminated base dial
+  ctx.fillStyle = hypsometer.calibrated ? "#facc15" : "#67c7ff";
+  ctx.beginPath();
+  ctx.arc(x, floorY - 16, 4.5, 0, Math.PI * 2);
+  ctx.fill();
+
+  if (label) {
+    ctx.fillStyle = "rgba(180, 200, 225, 0.65)";
+    ctx.font = "600 9px system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText(label, x, floorY + 14);
+  }
 }
 
 function drawPlayer() {
@@ -1302,6 +1391,7 @@ function render() {
   drawVerticalShaft();
   drawUmbraPenumbraBeam();
   drawBalconies();
+  drawRestrictedZones();
   drawCentralWalkway();
   drawPlayer();
   drawDustMotes();
