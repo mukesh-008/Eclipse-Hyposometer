@@ -275,6 +275,38 @@ function resetTutorial() {
   showStatus("Tutorial room reset — follow the objective card!");
 }
 
+function loadNextPuzzle() {
+  currentLevel += 1;
+  // Generate 3 distinct target elevation steps in a new puzzle order
+  const baseSteps = [
+    { label: "1,465 m", y: 222 },
+    { label: "1,430 m", y: 288 },
+    { label: "1,395 m", y: 356 },
+    { label: "1,375 m", y: 392 },
+  ];
+  // Rotate & pick 3 steps based on level number for deterministic variety
+  const offset = (currentLevel - 1) % baseSteps.length;
+  const picked = [
+    baseSteps[offset],
+    baseSteps[(offset + 2) % baseSteps.length],
+    baseSteps[(offset + 1) % baseSteps.length],
+  ];
+  shaft.steps = picked.map((p, idx) => ({
+    id: idx + 1,
+    label: p.label,
+    y: p.y,
+    completed: false,
+  }));
+  shaft.activeIndex = 0;
+  shaft.holdTime = 0;
+  shaft.allComplete = false;
+  shaft.inZone = false;
+  shaft.targetY = 300;
+  hypsometer.switches.umbraAuto.on = false;
+  hypsometer.switches.penumbraAuto.on = false;
+  showStatus(`Puzzle ${currentLevel} loaded! Measure: ${picked.map((p) => p.label).join(" → ")}`);
+}
+
 function getTutorialObjective() {
   if (tutorial.completed) {
     return "LEVEL 1 COMPLETE! Press Enter to restart or keep exploring";
@@ -338,6 +370,7 @@ window.addEventListener("keydown", (e) => {
     showStatus(`Penumbra auto-track ${hypsometer.switches.penumbraAuto.on ? "ON" : "OFF"}`);
   }
   if (e.code === "Enter" && tutorial.completed) resetTutorial();
+  if (e.code === "KeyN") loadNextPuzzle();
 });
 
 window.addEventListener("keyup", (e) => {
