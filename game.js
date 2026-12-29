@@ -90,7 +90,42 @@ const keys = {
   up: false,
   down: false,
   jump: false,
+  umbraDec: false,
+  umbraInc: false,
+  penumbraDec: false,
+  penumbraInc: false,
 };
+
+// Interactive Umbra-Penumbra Hypsometer device state
+const hypsometer = {
+  umbra: 38,        // 0..100 (left device)
+  penumbra: 62,     // 0..100 (right device)
+  targetUmbra: 50,
+  targetPenumbra: 50,
+  lockQuality: 0,   // 0..1
+  calibrated: false,
+  dragging: null,   // "umbra" | "penumbra" | null
+  sliders: {
+    umbra: { x: 64, y: HEIGHT - 42, w: 170, h: 12 },
+    penumbra: { x: WIDTH - 234, y: HEIGHT - 42, w: 170, h: 12 },
+  },
+};
+
+function updateSliderFromMouse(name, mx) {
+  const s = hypsometer.sliders[name];
+  const val = Math.max(0, Math.min(100, ((mx - s.x) / s.w) * 100));
+  hypsometer[name] = val;
+}
+
+function hitTestSlider(mx, my) {
+  for (const name of ["umbra", "penumbra"]) {
+    const s = hypsometer.sliders[name];
+    if (mx >= s.x - 10 && mx <= s.x + s.w + 10 && my >= s.y - 16 && my <= s.y + s.h + 16) {
+      return name;
+    }
+  }
+  return null;
+}
 
 const mouse = {
   x: WIDTH / 2,
@@ -132,6 +167,10 @@ window.addEventListener("keydown", (e) => {
     keys.jump = true;
     e.preventDefault();
   }
+  if (e.code === "KeyQ") keys.umbraDec = true;
+  if (e.code === "KeyE") keys.umbraInc = true;
+  if (e.code === "KeyZ") keys.penumbraDec = true;
+  if (e.code === "KeyC") keys.penumbraInc = true;
 });
 
 window.addEventListener("keyup", (e) => {
@@ -140,6 +179,10 @@ window.addEventListener("keyup", (e) => {
   if (e.code === "ArrowUp" || e.code === "KeyW") keys.up = false;
   if (e.code === "ArrowDown" || e.code === "KeyS") keys.down = false;
   if (e.code === "Space") keys.jump = false;
+  if (e.code === "KeyQ") keys.umbraDec = false;
+  if (e.code === "KeyE") keys.umbraInc = false;
+  if (e.code === "KeyZ") keys.penumbraDec = false;
+  if (e.code === "KeyC") keys.penumbraInc = false;
 });
 
 canvas.addEventListener("mousemove", (e) => {
@@ -147,16 +190,33 @@ canvas.addEventListener("mousemove", (e) => {
   mouse.x = pos.x;
   mouse.y = pos.y;
   mouse.inside = true;
+  if (hypsometer.dragging) {
+    updateSliderFromMouse(hypsometer.dragging, pos.x);
+  }
+});
+
+canvas.addEventListener("mouseup", () => {
+  hypsometer.dragging = null;
 });
 
 canvas.addEventListener("mouseleave", () => {
   mouse.inside = false;
+  hypsometer.dragging = null;
 });
 
 canvas.addEventListener("mousedown", (e) => {
   const pos = getCanvasCoords(e);
   mouse.x = pos.x;
   mouse.y = pos.y;
+
+  // Check if dragging Umbra or Penumbra alignment sliders
+  const hitSlider = hitTestSlider(pos.x, pos.y);
+  if (hitSlider) {
+    hypsometer.dragging = hitSlider;
+    updateSliderFromMouse(hitSlider, pos.x);
+    player.interactPulse = 0.6;
+    return;
+  }
 
   // Add click ripple feedback
   mouse.clickRipples.push({ x: pos.x, y: pos.y, r: 4, alpha: 0.9 });
@@ -165,17 +225,22 @@ canvas.addEventListener("mousedown", (e) => {
   const capsuleY = 265 + Math.sin(elapsedTime * 0.55) * 48;
   if (Math.hypot(pos.x - SHAFT_X, pos.y - capsuleY) < 34) {
     player.interactPulse = 1;
-    showStatus("Hypsometer capsule reading: 1,428 m altitude");
+    const alt = Math.round(1380 + hypsometer.lockQuality * 48);
+    showStatus(`Hypsometer lock: ${Math.round(hypsometer.lockQuality * 100)}% • Altitude: ${alt} m`);
     return;
   }
 
-  // Check if clicking left or right console pedestal
-  if (
-    Math.hypot(pos.x - 360, pos.y - (FLOOR_Y - 18)) < 26 ||
-    Math.hypot(pos.x - (WIDTH - 360), pos.y - (FLOOR_Y - 18)) < 26
-  ) {
+  // Check if clicking left (Umbra) or right (Penumbra) console pedestal
+  if (Math.hypot(pos.x - 360, pos.y - (FLOOR_Y - 18)) < 28) {
+    hypsometer.umbra = hypsometer.targetUmbra;
     player.interactPulse = 1;
-    showStatus("Console synced with dome slit alignment");
+    showStatus("Umbra aperture auto-aligned to eclipse core");
+    return;
+  }
+  if (Math.hypot(pos.x - (WIDTH - 360), pos.y - (FLOOR_Y - 18)) < 28) {
+    hypsometer.penumbra = hypsometer.targetPenumbra;
+    player.interactPulse = 1;
+    showStatus("Penumbra focus auto-aligned to shadow rim");
     return;
   }
 
@@ -309,6 +374,23 @@ function update(dt) {
       }
     }
   }
+
+  // Update hypsometer device alignment via keyboard
+  const adjSpeed = 42;
+  if (keys.umbraDec) hypsometer.umbra = Math.max(0, hypsometer.umbra - adjSpeed * dt);
+  if (keys.umbraInc) hypsometer.umbra = Math.min(100, hypsometer.umbra + adjSpeed * dt);
+  if (keys.penumbraDec) hypsometer.penumbra = Math.max(0, hypsometer.penumbra - adjSpeed * dt);
+  if (keys.penumbraInc) hypsometer.penumbra = Math.min(100, hypsometer.penumbra + adjSpeed * dt);
+
+  // Gently drift the eclipse target over time
+  hypsometer.targetUmbra = 50 + Math.sin(elapsedTime * 0.22) * 18;
+  hypsometer.targetPenumbra = 50 + Math.cos(elapsedTime * 0.17) * 20;
+
+  const uErr = Math.abs(hypsometer.umbra - hypsometer.targetUmbra) / 100;
+  const pErr = Math.abs(hypsometer.penumbra - hypsometer.targetPenumbra) / 100;
+  const rawLock = 1 - Math.min(1, (uErr + pErr) * 1.6);
+  hypsometer.lockQuality = Math.max(0, rawLock);
+  hypsometer.calibrated = hypsometer.lockQuality >= 0.88;
 
   // Drift dust motes
   for (const mote of dustMotes) {
@@ -914,6 +996,150 @@ function drawHUD() {
   }
 }
 
+function drawUmbraPenumbraBeam() {
+  const topX = 528;
+  const topY = 92;
+  const umbraOffset = (hypsometer.umbra - 50) * 1.8;
+  const penumbraSpread = 28 + hypsometer.penumbra * 0.72;
+  const baseCenterX = SHAFT_X + umbraOffset;
+  const bottomY = FLOOR_Y;
+
+  ctx.save();
+
+  // Outer Penumbra soft shadow/light cone
+  const penGrad = ctx.createLinearGradient(topX, topY, baseCenterX, bottomY);
+  if (hypsometer.calibrated) {
+    penGrad.addColorStop(0, "rgba(255, 225, 145, 0.22)");
+    penGrad.addColorStop(1, "rgba(110, 220, 255, 0.16)");
+  } else {
+    penGrad.addColorStop(0, "rgba(170, 195, 240, 0.14)");
+    penGrad.addColorStop(1, "rgba(90, 130, 200, 0.06)");
+  }
+  ctx.fillStyle = penGrad;
+  ctx.beginPath();
+  ctx.moveTo(topX - 18, topY);
+  ctx.lineTo(topX + 18, topY);
+  ctx.lineTo(baseCenterX + penumbraSpread, bottomY);
+  ctx.lineTo(baseCenterX - penumbraSpread, bottomY);
+  ctx.closePath();
+  ctx.fill();
+
+  // Inner Umbra core cone
+  const umbraSpread = Math.max(10, penumbraSpread * 0.36);
+  const umbGrad = ctx.createLinearGradient(topX, topY, baseCenterX, bottomY);
+  if (hypsometer.calibrated) {
+    umbGrad.addColorStop(0, "rgba(255, 210, 115, 0.34)");
+    umbGrad.addColorStop(1, "rgba(130, 225, 255, 0.28)");
+  } else {
+    umbGrad.addColorStop(0, "rgba(12, 20, 38, 0.42)");
+    umbGrad.addColorStop(1, "rgba(20, 36, 66, 0.18)");
+  }
+  ctx.fillStyle = umbGrad;
+  ctx.beginPath();
+  ctx.moveTo(topX - 7, topY);
+  ctx.lineTo(topX + 7, topY);
+  ctx.lineTo(baseCenterX + umbraSpread, bottomY);
+  ctx.lineTo(baseCenterX - umbraSpread, bottomY);
+  ctx.closePath();
+  ctx.fill();
+
+  // Guide laser lines connecting left/right console pedestals to the shaft capsule
+  const capsuleY = 265 + Math.sin(elapsedTime * 0.55) * 48;
+  ctx.lineWidth = 1.5;
+  ctx.strokeStyle = hypsometer.calibrated
+    ? "rgba(255, 215, 120, 0.6)"
+    : "rgba(103, 199, 255, 0.35)";
+  ctx.beginPath();
+  ctx.moveTo(360, FLOOR_Y - 18);
+  ctx.lineTo(SHAFT_X - 24, capsuleY);
+  ctx.moveTo(WIDTH - 360, FLOOR_Y - 18);
+  ctx.lineTo(SHAFT_X + 24, capsuleY);
+  ctx.stroke();
+
+  ctx.restore();
+}
+
+function drawHypsometerSlider(name, label, value, target, accentColor) {
+  const s = hypsometer.sliders[name];
+
+  // Track background
+  ctx.fillStyle = "rgba(10, 16, 28, 0.85)";
+  ctx.strokeStyle = "rgba(110, 140, 185, 0.45)";
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.roundRect(s.x, s.y, s.w, s.h, 6);
+  ctx.fill();
+  ctx.stroke();
+
+  // Target alignment zone marker
+  const targetX = s.x + (target / 100) * s.w;
+  ctx.fillStyle = "rgba(255, 214, 120, 0.55)";
+  ctx.fillRect(targetX - 3, s.y - 3, 6, s.h + 6);
+
+  // Active fill
+  const fillW = (value / 100) * s.w;
+  ctx.fillStyle = accentColor;
+  ctx.beginPath();
+  ctx.roundRect(s.x, s.y, Math.max(6, fillW), s.h, 6);
+  ctx.fill();
+
+  // Knob handle
+  const knobX = s.x + fillW;
+  ctx.fillStyle = "#f1f5f9";
+  ctx.strokeStyle = "#1e293b";
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(knobX, s.y + s.h / 2, 8, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  // Label above slider
+  ctx.fillStyle = "rgba(225, 235, 248, 0.88)";
+  ctx.font = "600 11px system-ui, sans-serif";
+  ctx.textAlign = "left";
+  ctx.fillText(label, s.x, s.y - 8);
+  ctx.textAlign = "right";
+  ctx.fillStyle = "rgba(180, 200, 225, 0.78)";
+  ctx.fillText(`${Math.round(value)}%`, s.x + s.w, s.y - 8);
+}
+
+function drawHypsometerPanel() {
+  drawHypsometerSlider(
+    "umbra",
+    "UMBRA ALIGNMENT (Q / E)",
+    hypsometer.umbra,
+    hypsometer.targetUmbra,
+    "rgba(103, 199, 255, 0.65)"
+  );
+  drawHypsometerSlider(
+    "penumbra",
+    "PENUMBRA FOCUS (Z / C)",
+    hypsometer.penumbra,
+    hypsometer.targetPenumbra,
+    "rgba(235, 175, 85, 0.7)"
+  );
+
+  // Center lock status badge
+  const pct = Math.round(hypsometer.lockQuality * 100);
+  const badgeColor = hypsometer.calibrated ? "#facc15" : "#7dd3fc";
+  ctx.fillStyle = "rgba(10, 16, 28, 0.85)";
+  ctx.strokeStyle = hypsometer.calibrated ? "rgba(250, 204, 21, 0.8)" : "rgba(100, 130, 175, 0.5)";
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.roundRect(WIDTH / 2 - 86, HEIGHT - 50, 172, 30, 6);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = badgeColor;
+  ctx.font = "600 12px system-ui, sans-serif";
+  ctx.textAlign = "center";
+  ctx.fillText(
+    hypsometer.calibrated ? `LOCKED  •  ${pct}%` : `ALIGNMENT  •  ${pct}%`,
+    WIDTH / 2,
+    HEIGHT - 31
+  );
+}
+
 function render() {
   ctx.clearRect(0, 0, WIDTH, HEIGHT);
 
@@ -921,12 +1147,14 @@ function render() {
   drawTelescope();
   drawBackgroundDetails();
   drawVerticalShaft();
+  drawUmbraPenumbraBeam();
   drawBalconies();
   drawCentralWalkway();
   drawPlayer();
   drawDustMotes();
   drawMouseEffects();
   drawHUD();
+  drawHypsometerPanel();
 }
 
 function gameLoop(timestamp) {
