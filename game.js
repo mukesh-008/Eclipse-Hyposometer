@@ -94,6 +94,27 @@ const keys = {
   umbraInc: false,
   penumbraDec: false,
   penumbraInc: false,
+  capsuleUp: false,
+  capsuleDown: false,
+};
+
+// Vertical shaft elevation step targets
+const shaft = {
+  capsuleY: 300,
+  targetY: 300,
+  minY: 205,
+  maxY: 410,
+  moveSpeed: 115,
+  steps: [
+    { id: 1, label: "1,460 m", y: 228, completed: false },
+    { id: 2, label: "1,425 m", y: 300, completed: false },
+    { id: 3, label: "1,390 m", y: 372, completed: false },
+  ],
+  activeIndex: 0,
+  holdTime: 0,
+  holdRequired: 0.9,
+  allComplete: false,
+  inZone: false,
 };
 
 // Interactive Umbra-Penumbra Hypsometer device state
@@ -171,6 +192,8 @@ window.addEventListener("keydown", (e) => {
   if (e.code === "KeyE") keys.umbraInc = true;
   if (e.code === "KeyZ") keys.penumbraDec = true;
   if (e.code === "KeyC") keys.penumbraInc = true;
+  if (e.code === "KeyR") keys.capsuleUp = true;
+  if (e.code === "KeyF") keys.capsuleDown = true;
 });
 
 window.addEventListener("keyup", (e) => {
@@ -183,6 +206,8 @@ window.addEventListener("keyup", (e) => {
   if (e.code === "KeyE") keys.umbraInc = false;
   if (e.code === "KeyZ") keys.penumbraDec = false;
   if (e.code === "KeyC") keys.penumbraInc = false;
+  if (e.code === "KeyR") keys.capsuleUp = false;
+  if (e.code === "KeyF") keys.capsuleDown = false;
 });
 
 canvas.addEventListener("mousemove", (e) => {
@@ -221,12 +246,12 @@ canvas.addEventListener("mousedown", (e) => {
   // Add click ripple feedback
   mouse.clickRipples.push({ x: pos.x, y: pos.y, r: 4, alpha: 0.9 });
 
-  // Check if clicking the central vertical shaft / capsule
-  const capsuleY = 265 + Math.sin(elapsedTime * 0.55) * 48;
-  if (Math.hypot(pos.x - SHAFT_X, pos.y - capsuleY) < 34) {
-    player.interactPulse = 1;
-    const alt = Math.round(1380 + hypsometer.lockQuality * 48);
-    showStatus(`Hypsometer lock: ${Math.round(hypsometer.lockQuality * 100)}% • Altitude: ${alt} m`);
+  // Check if clicking inside the central vertical shaft to set capsule elevation
+  if (pos.x >= SHAFT_LEFT - 12 && pos.x <= SHAFT_RIGHT + 12 && pos.y >= 175 && pos.y <= FLOOR_Y) {
+    shaft.targetY = Math.max(shaft.minY, Math.min(shaft.maxY, pos.y));
+    player.interactPulse = 0.8;
+    const estAlt = Math.round(1475 - ((shaft.targetY - shaft.minY) / (shaft.maxY - shaft.minY)) * 110);
+    showStatus(`Capsule moving to elevation ~${estAlt} m`);
     return;
   }
 
@@ -391,6 +416,44 @@ function update(dt) {
   const rawLock = 1 - Math.min(1, (uErr + pErr) * 1.6);
   hypsometer.lockQuality = Math.max(0, rawLock);
   hypsometer.calibrated = hypsometer.lockQuality >= 0.88;
+
+  // Update vertical shaft capsule elevation (R / F keys or click target)
+  if (keys.capsuleUp) {
+    shaft.targetY = Math.max(shaft.minY, shaft.targetY - shaft.moveSpeed * dt);
+  }
+  if (keys.capsuleDown) {
+    shaft.targetY = Math.min(shaft.maxY, shaft.targetY + shaft.moveSpeed * dt);
+  }
+  shaft.capsuleY += (shaft.targetY - shaft.capsuleY) * Math.min(1, dt * 6);
+
+  // Detect active elevation step target
+  if (!shaft.allComplete) {
+    const activeStep = shaft.steps[shaft.activeIndex];
+    const dist = Math.abs(shaft.capsuleY - activeStep.y);
+    shaft.inZone = dist <= 13;
+
+    if (shaft.inZone) {
+      shaft.holdTime += dt;
+      if (shaft.holdTime >= shaft.holdRequired) {
+        activeStep.completed = true;
+        shaft.holdTime = 0;
+        shaft.inZone = false;
+        player.interactPulse = 1;
+        if (shaft.activeIndex < shaft.steps.length - 1) {
+          shaft.activeIndex += 1;
+          const next = shaft.steps[shaft.activeIndex];
+          showStatus(`Elevation step ${activeStep.id} detected! Next: ${next.label}`);
+        } else {
+          shaft.allComplete = true;
+          showStatus("All vertical shaft elevation steps detected!");
+        }
+      }
+    } else {
+      shaft.holdTime = Math.max(0, shaft.holdTime - dt * 1.4);
+    }
+  } else {
+    shaft.inZone = false;
+  }
 
   // Drift dust motes
   for (const mote of dustMotes) {
@@ -646,18 +709,90 @@ function drawVerticalShaft() {
   ctx.lineTo(SHAFT_X, HEIGHT);
   ctx.stroke();
 
-  // Animated hypsometer capsule drifting slowly inside the shaft
-  const capsuleY = 265 + Math.sin(elapsedTime * 0.55) * 48;
+  // Elevation step target brackets & indicator lamps along the shaft
+  for (let i = 0; i < shaft.steps.length; i++) {
+    const step = shaft.steps[i];
+    const isActive = !shaft.allComplete && i === shaft.activeIndex;
+    const isDone = step.completed;
+
+    // Subtle target band across shaft
+    if (isActive) {
+      const pulse = 0.12 + 0.08 * Math.sin(elapsedTime * 5);
+      ctx.fillStyle = shaft.inZone
+        ? "rgba(74, 222, 128, 0.24)"
+        : `rgba(250, 204, 21, ${pulse.toFixed(3)})`;
+      ctx.fillRect(SHAFT_LEFT + 10, step.y - 12, SHAFT_WIDTH - 20, 24);
+    }
+
+    // Target bracket markers on left & right rails
+    ctx.strokeStyle = isDone
+      ? "#4ade80"
+      : isActive
+        ? shaft.inZone
+          ? "#4ade80"
+          : "#facc15"
+        : "rgba(148, 163, 184, 0.38)";
+    ctx.lineWidth = isActive ? 2.5 : 1.5;
+    ctx.beginPath();
+    ctx.moveTo(SHAFT_LEFT + 10, step.y - 10);
+    ctx.lineTo(SHAFT_LEFT + 22, step.y - 10);
+    ctx.moveTo(SHAFT_LEFT + 10, step.y + 10);
+    ctx.lineTo(SHAFT_LEFT + 22, step.y + 10);
+    ctx.moveTo(SHAFT_RIGHT - 10, step.y - 10);
+    ctx.lineTo(SHAFT_RIGHT - 22, step.y - 10);
+    ctx.moveTo(SHAFT_RIGHT - 10, step.y + 10);
+    ctx.lineTo(SHAFT_RIGHT - 22, step.y + 10);
+    ctx.stroke();
+
+    // Indicator lamp dot on outer right rail
+    ctx.fillStyle = isDone
+      ? "#4ade80"
+      : isActive
+        ? shaft.inZone
+          ? "#86efac"
+          : "#facc15"
+        : "#334155";
+    ctx.beginPath();
+    ctx.arc(SHAFT_RIGHT + 18, step.y, 4.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Step altitude label
+    ctx.fillStyle = isDone
+      ? "rgba(134, 239, 172, 0.9)"
+      : isActive
+        ? "rgba(253, 224, 71, 0.95)"
+        : "rgba(148, 163, 184, 0.55)";
+    ctx.font = "600 10px system-ui, sans-serif";
+    ctx.textAlign = "left";
+    ctx.fillText(step.label, SHAFT_RIGHT + 28, step.y + 3.5);
+  }
+
+  // Controllable hypsometer capsule inside the shaft
+  const capsuleY = shaft.capsuleY;
   ctx.fillStyle = "#273752";
-  ctx.strokeStyle = "#b88948";
-  ctx.lineWidth = 2;
+  ctx.strokeStyle = shaft.inZone ? "#4ade80" : "#b88948";
+  ctx.lineWidth = 2.2;
   ctx.beginPath();
   ctx.roundRect(SHAFT_X - 24, capsuleY - 16, 48, 32, 6);
   ctx.fill();
   ctx.stroke();
 
+  // Hold-to-detect progress ring when aligned in target zone
+  if (shaft.inZone && !shaft.allComplete) {
+    const progress = Math.min(1, shaft.holdTime / shaft.holdRequired);
+    ctx.strokeStyle = "#4ade80";
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(SHAFT_X, capsuleY, 12, -Math.PI / 2, -Math.PI / 2 + progress * Math.PI * 2);
+    ctx.stroke();
+  }
+
   // Glowing sight glass on capsule
-  ctx.fillStyle = "rgba(130, 210, 255, 0.7)";
+  ctx.fillStyle = shaft.inZone
+    ? "rgba(74, 222, 128, 0.85)"
+    : shaft.allComplete
+      ? "rgba(250, 204, 21, 0.85)"
+      : "rgba(130, 210, 255, 0.78)";
   ctx.beginPath();
   ctx.arc(SHAFT_X, capsuleY, 6, 0, Math.PI * 2);
   ctx.fill();
@@ -977,7 +1112,25 @@ function drawHUD() {
 
   ctx.fillStyle = "rgba(170, 190, 215, 0.65)";
   ctx.textAlign = "right";
-  ctx.fillText("A/D: Move  •  W/S: Climb  •  Space: Jump  •  Click: Move/Inspect", WIDTH - 22, 28);
+  ctx.fillText("A/D: Move  •  W/S: Climb  •  R/F: Shaft  •  Q/E & Z/C: Align", WIDTH - 22, 28);
+
+  // Shaft elevation step indicators (top-left)
+  ctx.fillStyle = "rgba(180, 200, 225, 0.72)";
+  ctx.font = "500 11px system-ui, sans-serif";
+  ctx.textAlign = "left";
+  ctx.fillText("SHAFT STEPS:", 22, 50);
+  for (let i = 0; i < shaft.steps.length; i++) {
+    const step = shaft.steps[i];
+    const cx = 108 + i * 20;
+    ctx.fillStyle = step.completed
+      ? "#4ade80"
+      : !shaft.allComplete && i === shaft.activeIndex
+        ? "#facc15"
+        : "#334155";
+    ctx.beginPath();
+    ctx.arc(cx, 46, 5, 0, Math.PI * 2);
+    ctx.fill();
+  }
 
   if (statusTimer > 0 && statusMessage) {
     const alpha = Math.min(1, statusTimer * 1.2);
@@ -1044,7 +1197,7 @@ function drawUmbraPenumbraBeam() {
   ctx.fill();
 
   // Guide laser lines connecting left/right console pedestals to the shaft capsule
-  const capsuleY = 265 + Math.sin(elapsedTime * 0.55) * 48;
+  const capsuleY = shaft.capsuleY;
   ctx.lineWidth = 1.5;
   ctx.strokeStyle = hypsometer.calibrated
     ? "rgba(255, 215, 120, 0.6)"
