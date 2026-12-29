@@ -86,6 +86,27 @@ const PLATFORMS = [
   { startX: 625, endX: WIDTH - 52, y: 332 },
 ];
 
+// Lightweight Web Audio sound effects (unlocked on first user interaction)
+let audioCtx = null;
+function playTone(freq, duration = 0.09, type = "sine", vol = 0.06) {
+  try {
+    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === "suspended") audioCtx.resume();
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+    gain.gain.setValueAtTime(vol, audioCtx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + duration);
+    osc.connect(gain);
+    gain.connect(audioCtx.destination);
+    osc.start();
+    osc.stop(audioCtx.currentTime + duration);
+  } catch {
+    // Ignore if audio is blocked
+  }
+}
+
 const keys = {
   left: false,
   right: false,
@@ -416,10 +437,12 @@ window.addEventListener("keydown", (e) => {
   }
   if (e.code === "Digit1") {
     hypsometer.switches.umbraAuto.on = !hypsometer.switches.umbraAuto.on;
+    playTone(hypsometer.switches.umbraAuto.on ? 520 : 320, 0.08, "triangle", 0.06);
     showStatus(`Umbra auto-track ${hypsometer.switches.umbraAuto.on ? "ON" : "OFF"}`);
   }
   if (e.code === "Digit2") {
     hypsometer.switches.penumbraAuto.on = !hypsometer.switches.penumbraAuto.on;
+    playTone(hypsometer.switches.penumbraAuto.on ? 560 : 340, 0.08, "triangle", 0.06);
     showStatus(`Penumbra auto-track ${hypsometer.switches.penumbraAuto.on ? "ON" : "OFF"}`);
   }
   if (e.code === "Enter" && (tutorial.completed || gameState !== "playing")) restartGame();
@@ -769,6 +792,7 @@ function update(dt) {
         shaft.inZone = false;
         score += 150;
         player.interactPulse = 1;
+        playTone(660, 0.14, "sine", 0.07);
         if (shaft.activeIndex < shaft.steps.length - 1) {
           shaft.activeIndex += 1;
           const next = shaft.steps[shaft.activeIndex];
@@ -778,6 +802,7 @@ function update(dt) {
           const bonus = Math.round(levelTimeLeft * 5);
           score += bonus;
           currentLevel += 1;
+          playTone(880, 0.22, "triangle", 0.08);
           showStatus(`Level complete! +${bonus} time bonus • Advancing to LVL ${currentLevel}`);
         }
       }
@@ -868,6 +893,7 @@ function update(dt) {
     score = Math.max(0, score - 50);
     sentinel.state = "alert";
     sentinel.stateTimer = 3.0;
+    playTone(190, 0.18, "sawtooth", 0.05);
     if (statusTimer <= 0) showStatus("Sentinel collision! -50 pts • Use Shift/H to evade");
   }
 
