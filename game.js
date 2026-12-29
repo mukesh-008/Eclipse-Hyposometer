@@ -64,6 +64,8 @@ const player = {
   isMoving: false,
   isGrounded: true,
   isClimbing: false,
+  isStealth: false,
+  isHidden: false,
   targetX: null,
   lanternGlow: 1,
   interactPulse: 0,
@@ -90,6 +92,7 @@ const keys = {
   up: false,
   down: false,
   jump: false,
+  stealth: false,
   umbraDec: false,
   umbraInc: false,
   penumbraDec: false,
@@ -176,16 +179,53 @@ const sentinel = {
 
 const soundRings = [];
 
+// Hiding alcoves matching the arched wall panels on the main walkway
+const HIDING_SPOTS = [132, 222, WIDTH - 218, WIDTH - 128];
+
+function nearHidingSpot() {
+  if (Math.abs(player.y - FLOOR_Y) > 10) return null;
+  for (const hx of HIDING_SPOTS) {
+    if (Math.abs(player.x - hx) < 34) return hx;
+  }
+  return null;
+}
+
+function toggleHide() {
+  if (player.isHidden) {
+    player.isHidden = false;
+    showStatus("Stepped out of shadow alcove");
+    return;
+  }
+  const hx = nearHidingSpot();
+  if (hx !== null) {
+    player.x = hx;
+    player.vx = 0;
+    player.targetX = null;
+    player.isHidden = true;
+    player.isMoving = false;
+    showStatus("Hidden in shadow alcove (H or move to exit)");
+  } else {
+    showStatus("Move near an arched wall alcove to hide (H)");
+  }
+}
+
+// Player noise level (0..100) & sentinel detection meter (0..100)
+let playerNoise = 0;
+let sentinelDetection = 0;
+
 function emitSound(x, y, radius, loudness = 1) {
   soundRings.push({ x, y, r: 6, maxR: radius, alpha: 0.7 });
+  playerNoise = Math.min(100, playerNoise + 26 * loudness);
   const dist = Math.hypot(x - sentinel.x, y - sentinel.y);
-  if (dist <= sentinel.hearingRange * loudness) {
+  const effectiveRange = sentinel.hearingRange * (0.75 + (playerNoise / 100) * 0.75) * loudness;
+  if (dist <= effectiveRange) {
     sentinel.noiseX = Math.max(90, Math.min(WIDTH - 90, x));
-    if (dist < 105 && loudness >= 0.9) {
+    sentinelDetection = Math.min(100, sentinelDetection + (dist < 110 ? 38 : 20) * loudness);
+    if (sentinelDetection >= 85) {
       sentinel.state = "alert";
-      sentinel.stateTimer = 2.8;
+      sentinel.stateTimer = 3.0;
       alertLevel = Math.min(100, alertLevel + 28);
-      if (statusTimer <= 0) showStatus("Sentinel ALERT! Stay still or climb a ladder.");
+      if (statusTimer <= 0) showStatus("Sentinel DETECTED you! Stop moving or climb a ladder.");
     } else if (sentinel.state !== "alert") {
       sentinel.state = "investigate";
       sentinel.stateTimer = 3.2;
@@ -281,6 +321,10 @@ window.addEventListener("keydown", (e) => {
   if (e.code === "KeyC") keys.penumbraInc = true;
   if (e.code === "KeyR") keys.capsuleUp = true;
   if (e.code === "KeyF") keys.capsuleDown = true;
+  if (e.code === "ShiftLeft" || e.code === "ShiftRight") keys.stealth = true;
+  if (e.code === "KeyH") {
+    toggleHide();
+  }
   if (e.code === "Enter" && tutorial.completed) resetTutorial();
 });
 
@@ -290,6 +334,7 @@ window.addEventListener("keyup", (e) => {
   if (e.code === "ArrowUp" || e.code === "KeyW") keys.up = false;
   if (e.code === "ArrowDown" || e.code === "KeyS") keys.down = false;
   if (e.code === "Space") keys.jump = false;
+  if (e.code === "ShiftLeft" || e.code === "ShiftRight") keys.stealth = false;
   if (e.code === "KeyQ") keys.umbraDec = false;
   if (e.code === "KeyE") keys.umbraInc = false;
   if (e.code === "KeyZ") keys.penumbraDec = false;
@@ -443,9 +488,18 @@ function update(dt) {
     player.isMoving = Math.abs(player.vy) > 5;
     if (player.isMoving) player.walkCycle += dt * 9;
   } else {
+    // Exit hiding if player starts moving
+    if (player.isHidden && (dir !== 0 || keys.jump)) {
+      player.isHidden = false;
+    }
+
+    // Stealth crouch movement (Shift)
+    player.isStealth = keys.stealth && player.isGrounded && !player.isHidden;
+    const moveSpeed = player.isStealth ? player.speed * 0.52 : player.speed;
+
     // Horizontal movement
     const prevX = player.x;
-    player.vx = dir * player.speed;
+    player.vx = dir * moveSpeed;
     player.x += player.vx * dt;
 
     if (dir !== 0) {
@@ -574,8 +628,8 @@ function update(dt) {
     penumbraFront.coverage = Math.min(0.68, penumbraFront.coverage + penumbraFront.creepRate * dt);
   }
 
-  // Subtle footsteps noise when walking on the central walkway
-  if (player.isMoving && player.isGrounded && Math.abs(player.y - FLOOR_Y) < 4) {
+  // Subtle footsteps noise when walking on the central walkway (quiet in stealth)
+  if (player.isMoving && player.isGrounded && !player.isHidden && !player.isStealth && Math.abs(player.y - FLOOR_Y) < 4) {
     if (Math.random() < dt * 2.4) {
       emitSound(player.x, player.y - 4, 82, 0.75);
     }
@@ -587,6 +641,34 @@ function update(dt) {
     sr.r += dt * 115;
     sr.alpha = Math.max(0, 0.65 * (1 - sr.r / sr.maxR));
     if (sr.r >= sr.maxR) soundRings.splice(i, 1);
+  }
+
+  // Decay player noise over time
+  playerNoise = Math.max(0, playerNoise - dt * (player.isMoving && !player.isStealth ? 14 : 42));
+
+  // Movement & line-of-sight detection inside sentinel's scan cone (blocked when hidden)
+  const sameLevel = Math.abs(player.y - sentinel.y) < 34;
+  const dxPlayer = player.x - sentinel.x;
+  const inFront = Math.sign(dxPlayer) === sentinel.facing || Math.abs(dxPlayer) < 26;
+  const distPlayer = Math.abs(dxPlayer);
+  const sightRange = player.isStealth ? 60 : player.isMoving ? 135 : 85;
+  const inCone = !player.isHidden && sameLevel && inFront && distPlayer < sightRange;
+
+  if (inCone) {
+    const rate = player.isMoving ? 68 : 26;
+    sentinelDetection = Math.min(100, sentinelDetection + rate * dt);
+    sentinel.noiseX = Math.max(90, Math.min(WIDTH - 90, player.x));
+    if (sentinelDetection >= 85) {
+      sentinel.state = "alert";
+      sentinel.stateTimer = 2.8;
+      alertLevel = Math.min(100, alertLevel + dt * 22);
+      if (statusTimer <= 0) showStatus("Sentinel spotted movement! Hide on a balcony.");
+    } else if (sentinel.state === "patrol") {
+      sentinel.state = "investigate";
+      sentinel.stateTimer = 2.4;
+    }
+  } else {
+    sentinelDetection = Math.max(0, sentinelDetection - dt * 24);
   }
 
   // Update sound-sensitive patrolling sentinel on the central walkway
@@ -1264,6 +1346,11 @@ function drawPlayer() {
 
   ctx.save();
   ctx.translate(x, y);
+  if (player.isHidden) {
+    ctx.globalAlpha = 0.35;
+  } else if (player.isStealth) {
+    ctx.scale(1, 0.84);
+  }
 
   // Soft lantern light aura around the player
   const auraRadius = 56 + player.interactPulse * 34;
@@ -1773,12 +1860,21 @@ function drawSentinel() {
   ctx.arc(sentinel.facing * 6, -1, 4.5, 0, Math.PI * 2);
   ctx.fill();
 
+  // Small detection bar above sentinel when actively detecting player
+  if (sentinelDetection > 5) {
+    const bw = 34;
+    ctx.fillStyle = "rgba(15, 23, 42, 0.85)";
+    ctx.fillRect(-bw / 2, -22, bw, 4);
+    ctx.fillStyle = sentinelDetection >= 85 ? "#ef4444" : "#facc15";
+    ctx.fillRect(-bw / 2, -22, (sentinelDetection / 100) * bw, 4);
+  }
+
   // Small state indicator above sentinel
   if (sentinel.state !== "patrol") {
     ctx.fillStyle = sentinel.state === "alert" ? "#fca5a5" : "#fde047";
     ctx.font = "700 11px system-ui, sans-serif";
     ctx.textAlign = "center";
-    ctx.fillText(sentinel.state === "alert" ? "!" : "?", 0, -18);
+    ctx.fillText(sentinel.state === "alert" ? "!" : "?", 0, -28);
   }
 
   ctx.restore();
