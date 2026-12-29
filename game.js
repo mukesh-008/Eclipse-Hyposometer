@@ -99,12 +99,21 @@ const keys = {
   penumbraInc: false,
   capsuleUp: false,
   capsuleDown: false,
+  capsule2Up: false,
+  capsule2Down: false,
 };
 
-// Vertical shaft elevation step targets
+// Vertical shaft elevation step targets (supports single lane in Lvl 1 and split lanes in Lvl 2+)
 const shaft = {
   capsuleY: 300,
   targetY: 300,
+  capsule2Y: 340,
+  target2Y: 340,
+  splitLanes: false,
+  dualTargetY1: 245,
+  dualTargetY2: 365,
+  dualDone1: false,
+  dualDone2: false,
   minY: 205,
   maxY: 410,
   moveSpeed: 115,
@@ -277,6 +286,12 @@ function resetTutorial() {
 
 function loadNextPuzzle() {
   currentLevel += 1;
+  shaft.splitLanes = currentLevel >= 2;
+  shaft.dualDone1 = false;
+  shaft.dualDone2 = false;
+  shaft.dualTargetY1 = 235 + ((currentLevel * 23) % 70);
+  shaft.dualTargetY2 = 345 - ((currentLevel * 17) % 60);
+
   // Generate 3 distinct target elevation steps in a new puzzle order
   const baseSteps = [
     { label: "1,465 m", y: 222 },
@@ -302,9 +317,14 @@ function loadNextPuzzle() {
   shaft.allComplete = false;
   shaft.inZone = false;
   shaft.targetY = 300;
+  shaft.target2Y = 320;
   hypsometer.switches.umbraAuto.on = false;
   hypsometer.switches.penumbraAuto.on = false;
-  showStatus(`Puzzle ${currentLevel} loaded! Measure: ${picked.map((p) => p.label).join(" → ")}`);
+  if (shaft.splitLanes) {
+    showStatus(`LVL ${currentLevel}: Split Lanes! Align L (R/F) & R (T/G) dual targets`);
+  } else {
+    showStatus(`Puzzle ${currentLevel} loaded! Measure: ${picked.map((p) => p.label).join(" → ")}`);
+  }
 }
 
 function getTutorialObjective() {
@@ -357,6 +377,8 @@ window.addEventListener("keydown", (e) => {
   if (e.code === "KeyC") keys.penumbraInc = true;
   if (e.code === "KeyR") keys.capsuleUp = true;
   if (e.code === "KeyF") keys.capsuleDown = true;
+  if (e.code === "KeyT") keys.capsule2Up = true;
+  if (e.code === "KeyG") keys.capsule2Down = true;
   if (e.code === "ShiftLeft" || e.code === "ShiftRight") keys.stealth = true;
   if (e.code === "KeyH") {
     toggleHide();
@@ -386,6 +408,8 @@ window.addEventListener("keyup", (e) => {
   if (e.code === "KeyC") keys.penumbraInc = false;
   if (e.code === "KeyR") keys.capsuleUp = false;
   if (e.code === "KeyF") keys.capsuleDown = false;
+  if (e.code === "KeyT") keys.capsule2Up = false;
+  if (e.code === "KeyG") keys.capsule2Down = false;
 });
 
 canvas.addEventListener("mousemove", (e) => {
@@ -426,10 +450,16 @@ canvas.addEventListener("mousedown", (e) => {
 
   // Check if clicking inside the central vertical shaft to set capsule elevation
   if (pos.x >= SHAFT_LEFT - 12 && pos.x <= SHAFT_RIGHT + 12 && pos.y >= 175 && pos.y <= FLOOR_Y) {
-    shaft.targetY = Math.max(shaft.minY, Math.min(shaft.maxY, pos.y));
+    const clickedY = Math.max(shaft.minY, Math.min(shaft.maxY, pos.y));
+    if (shaft.splitLanes && pos.x > SHAFT_X) {
+      shaft.target2Y = clickedY;
+      showStatus("Right lane capsule moving");
+    } else {
+      shaft.targetY = clickedY;
+      const estAlt = Math.round(1475 - ((shaft.targetY - shaft.minY) / (shaft.maxY - shaft.minY)) * 110);
+      showStatus(`${shaft.splitLanes ? "Left lane" : "Capsule"} moving to ~${estAlt} m`);
+    }
     player.interactPulse = 0.8;
-    const estAlt = Math.round(1475 - ((shaft.targetY - shaft.minY) / (shaft.maxY - shaft.minY)) * 110);
-    showStatus(`Capsule moving to elevation ~${estAlt} m`);
     return;
   }
 
@@ -644,14 +674,31 @@ function update(dt) {
     }
   }
 
-  // Update vertical shaft capsule elevation (R / F keys or click target)
+  // Update vertical shaft capsule elevation (R/F left lane, T/G right lane in Level 2+)
   if (keys.capsuleUp) {
     shaft.targetY = Math.max(shaft.minY, shaft.targetY - shaft.moveSpeed * dt);
   }
   if (keys.capsuleDown) {
     shaft.targetY = Math.min(shaft.maxY, shaft.targetY + shaft.moveSpeed * dt);
   }
+  if (shaft.splitLanes) {
+    if (keys.capsule2Up) shaft.target2Y = Math.max(shaft.minY, shaft.target2Y - shaft.moveSpeed * dt);
+    if (keys.capsule2Down) shaft.target2Y = Math.min(shaft.maxY, shaft.target2Y + shaft.moveSpeed * dt);
+  }
   shaft.capsuleY += (shaft.targetY - shaft.capsuleY) * Math.min(1, dt * 6);
+  shaft.capsule2Y += (shaft.target2Y - shaft.capsule2Y) * Math.min(1, dt * 6);
+
+  // Check dual targets completion in split-lane mode (Level 2+)
+  if (shaft.splitLanes && !shaft.allComplete) {
+    shaft.dualDone1 = Math.abs(shaft.capsuleY - shaft.dualTargetY1) <= 13;
+    shaft.dualDone2 = Math.abs(shaft.capsule2Y - shaft.dualTargetY2) <= 13;
+    if (shaft.dualDone1 && shaft.dualDone2) {
+      shaft.allComplete = true;
+      for (const s of shaft.steps) s.completed = true;
+      player.interactPulse = 1;
+      showStatus(`LVL ${currentLevel} dual targets locked! Press N for next level.`);
+    }
+  }
 
   // Detect active elevation step target
   if (!shaft.allComplete) {
@@ -1084,6 +1131,46 @@ function drawVerticalShaft() {
     ctx.fillText(step.label, SHAFT_RIGHT + 28, step.y + 3.5);
   }
 
+  // Split-lane divider & dual target mode (Level 2+)
+  if (shaft.splitLanes) {
+    // Vertical center divider rail
+    ctx.fillStyle = "#334155";
+    ctx.fillRect(SHAFT_X - 2, 165, 4, HEIGHT - 165);
+
+    // Left lane target band (R/F)
+    ctx.fillStyle = shaft.dualDone1 ? "rgba(74, 222, 128, 0.25)" : "rgba(250, 204, 21, 0.16)";
+    ctx.fillRect(SHAFT_LEFT + 10, shaft.dualTargetY1 - 12, SHAFT_WIDTH / 2 - 12, 24);
+    ctx.fillStyle = shaft.dualDone1 ? "#86efac" : "#fde047";
+    ctx.font = "600 9px system-ui, sans-serif";
+    ctx.textAlign = "right";
+    ctx.fillText("L [R/F]", SHAFT_LEFT - 14, shaft.dualTargetY1 + 3);
+
+    // Right lane target band (T/G)
+    ctx.fillStyle = shaft.dualDone2 ? "rgba(74, 222, 128, 0.25)" : "rgba(56, 189, 248, 0.18)";
+    ctx.fillRect(SHAFT_X + 2, shaft.dualTargetY2 - 12, SHAFT_WIDTH / 2 - 12, 24);
+    ctx.fillStyle = shaft.dualDone2 ? "#86efac" : "#7dd3fc";
+    ctx.textAlign = "left";
+    ctx.fillText("R [T/G]", SHAFT_RIGHT + 14, shaft.dualTargetY2 + 3);
+
+    // Left lane capsule
+    const c1X = SHAFT_LEFT + SHAFT_WIDTH * 0.25;
+    ctx.fillStyle = "#273752";
+    ctx.strokeStyle = shaft.dualDone1 ? "#4ade80" : "#b88948";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(c1X - 18, shaft.capsuleY - 14, 36, 28, 5);
+    ctx.fill();
+    ctx.stroke();
+
+    // Right lane capsule
+    const c2X = SHAFT_X + SHAFT_WIDTH * 0.25;
+    ctx.fillStyle = "#273752";
+    ctx.strokeStyle = shaft.dualDone2 ? "#4ade80" : "#38bdf8";
+    ctx.beginPath();
+    ctx.roundRect(c2X - 18, shaft.capsule2Y - 14, 36, 28, 5);
+    ctx.fill();
+    ctx.stroke();
+  } else {
   // Controllable hypsometer capsule inside the shaft
   const capsuleY = shaft.capsuleY;
   ctx.fillStyle = "#273752";
@@ -1113,6 +1200,7 @@ function drawVerticalShaft() {
   ctx.beginPath();
   ctx.arc(SHAFT_X, capsuleY, 6, 0, Math.PI * 2);
   ctx.fill();
+  }
 
   // Shaft arch header cap
   ctx.fillStyle = "#1d293f";
