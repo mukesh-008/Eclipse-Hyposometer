@@ -160,6 +160,51 @@ let statusTimer = 0;
 let alertLevel = 0;    // 0..100
 let currentLevel = 1;  // Observatory calibration level
 
+// Controlled tutorial room state
+const tutorial = {
+  active: true,
+  beamAlignedOnce: false,
+  zoneVisited: false,
+  completed: false,
+};
+
+function resetTutorial() {
+  tutorial.active = true;
+  tutorial.beamAlignedOnce = false;
+  tutorial.zoneVisited = false;
+  tutorial.completed = false;
+  shaft.capsuleY = 300;
+  shaft.targetY = 300;
+  shaft.activeIndex = 0;
+  shaft.holdTime = 0;
+  shaft.allComplete = false;
+  shaft.inZone = false;
+  for (const s of shaft.steps) s.completed = false;
+  hypsometer.umbra = 35;
+  hypsometer.penumbra = 65;
+  player.x = 265;
+  player.y = FLOOR_Y;
+  player.vx = 0;
+  player.vy = 0;
+  player.targetX = null;
+  alertLevel = 0;
+  showStatus("Tutorial room reset — follow the objective card!");
+}
+
+function getTutorialObjective() {
+  if (tutorial.completed) {
+    return "LEVEL 1 COMPLETE! Press Enter to restart or keep exploring";
+  }
+  if (!tutorial.beamAlignedOnce) {
+    return "LVL 1 • ALIGN: Match Umbra (Q/E) & Penumbra (Z/C) to ≥ 85%";
+  }
+  if (!shaft.allComplete) {
+    const active = shaft.steps[shaft.activeIndex];
+    return `LVL 1 • MEASURE: Move shaft capsule (R/F or click) to ${active.label}`;
+  }
+  return "LVL 1 • SAFE INTERACT: Climb (W/S) & enter green ACCESS OPEN zone";
+}
+
 function showStatus(text) {
   statusMessage = text;
   statusTimer = 2.4;
@@ -196,6 +241,7 @@ window.addEventListener("keydown", (e) => {
   if (e.code === "KeyC") keys.penumbraInc = true;
   if (e.code === "KeyR") keys.capsuleUp = true;
   if (e.code === "KeyF") keys.capsuleDown = true;
+  if (e.code === "Enter" && tutorial.completed) resetTutorial();
 });
 
 window.addEventListener("keyup", (e) => {
@@ -420,6 +466,24 @@ function update(dt) {
   const rawLock = 1 - Math.min(1, (uErr + pErr) * 1.6);
   hypsometer.lockQuality = Math.max(0, rawLock);
   hypsometer.calibrated = hypsometer.lockQuality >= 0.88;
+
+  // Track controlled tutorial room milestones
+  if (tutorial.active && !tutorial.completed) {
+    if (hypsometer.lockQuality >= 0.85 && !tutorial.beamAlignedOnce) {
+      tutorial.beamAlignedOnce = true;
+      showStatus("Step 1 complete! Now detect the vertical shaft elevation targets.");
+    }
+    if (tutorial.beamAlignedOnce && shaft.allComplete && isRestrictedUnlocked()) {
+      for (const zone of RESTRICTED_ZONES) {
+        if (Math.abs(player.y - zone.y) < 18 && player.x >= zone.x && player.x <= zone.endX) {
+          tutorial.zoneVisited = true;
+          tutorial.completed = true;
+          showStatus("Tutorial room complete! All basic hypsometer systems verified.");
+          break;
+        }
+      }
+    }
+  }
 
   // Update vertical shaft capsule elevation (R / F keys or click target)
   if (keys.capsuleUp) {
@@ -1372,20 +1436,44 @@ function drawHUD() {
   ctx.fillText("A/D: Move • W/S: Climb • R/F: Shaft", WIDTH - 20, 24);
   ctx.fillText("Q/E: Umbra • Z/C: Penumbra • Space: Jump", WIDTH - 20, 44);
 
+  // Tutorial objective banner (just below the top telemetry HUD)
+  if (tutorial.active) {
+    const objText = getTutorialObjective();
+    const bannerW = 470;
+    const bx = WIDTH / 2 - bannerW / 2;
+    const by = 68;
+    ctx.fillStyle = tutorial.completed
+      ? "rgba(20, 83, 45, 0.88)"
+      : "rgba(15, 23, 42, 0.84)";
+    ctx.strokeStyle = tutorial.completed
+      ? "rgba(74, 222, 128, 0.85)"
+      : "rgba(250, 204, 21, 0.55)";
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.roundRect(bx, by, bannerW, 24, 6);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = tutorial.completed ? "#bbf7d0" : "#fef08a";
+    ctx.font = "600 11px system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText(objText, WIDTH / 2, by + 16);
+  }
+
   if (statusTimer > 0 && statusMessage) {
     const alpha = Math.min(1, statusTimer * 1.2);
     ctx.fillStyle = `rgba(17, 24, 39, ${(alpha * 0.9).toFixed(2)})`;
     ctx.strokeStyle = `rgba(184, 137, 72, ${(alpha * 0.9).toFixed(2)})`;
     ctx.lineWidth = 1.5;
     ctx.beginPath();
-    ctx.roundRect(WIDTH / 2 - 190, 74, 380, 30, 6);
+    ctx.roundRect(WIDTH / 2 - 190, 98, 380, 28, 6);
     ctx.fill();
     ctx.stroke();
 
     ctx.fillStyle = `rgba(255, 232, 185, ${alpha.toFixed(2)})`;
     ctx.font = "500 12px system-ui, sans-serif";
     ctx.textAlign = "center";
-    ctx.fillText(statusMessage, WIDTH / 2, 93);
+    ctx.fillText(statusMessage, WIDTH / 2, 116);
   }
 }
 
@@ -1510,6 +1598,16 @@ function drawHypsometerPanel() {
     hypsometer.penumbra,
     hypsometer.targetPenumbra,
     "rgba(235, 175, 85, 0.7)"
+  );
+
+  // Level 1 Safe Interact & Movement tip line
+  ctx.fillStyle = "rgba(180, 200, 225, 0.7)";
+  ctx.font = "500 10px system-ui, sans-serif";
+  ctx.textAlign = "center";
+  ctx.fillText(
+    "SAFE INTERACT: Avoid locked amber gates • Wait for green ACCESS OPEN",
+    WIDTH / 2,
+    HEIGHT - 58
   );
 
   // Center lock status badge
