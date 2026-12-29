@@ -49,54 +49,266 @@ const dustMotes = Array.from({ length: 42 }, (_, i) => {
   };
 });
 
-// Player on the central walkway
+// Player state
 const player = {
   x: 265,
   y: FLOOR_Y,
-  speed: 170,
+  vx: 0,
+  vy: 0,
+  speed: 190,
+  climbSpeed: 135,
+  jumpForce: -360,
+  gravity: 980,
   facing: 1,
   walkCycle: 0,
   isMoving: false,
+  isGrounded: true,
+  isClimbing: false,
+  targetX: null,
+  lanternGlow: 1,
+  interactPulse: 0,
 };
+
+const LADDERS = [
+  { x: 230, topY: 215, bottomY: 332 },
+  { x: WIDTH - 230, topY: 215, bottomY: 332 },
+  { x: 298, topY: 332, bottomY: FLOOR_Y },
+  { x: WIDTH - 298, topY: 332, bottomY: FLOOR_Y },
+];
+
+const PLATFORMS = [
+  { startX: 52, endX: WIDTH - 52, y: FLOOR_Y },
+  { startX: 52, endX: 278, y: 215 },
+  { startX: 682, endX: WIDTH - 52, y: 215 },
+  { startX: 52, endX: 335, y: 332 },
+  { startX: 625, endX: WIDTH - 52, y: 332 },
+];
 
 const keys = {
   left: false,
   right: false,
+  up: false,
+  down: false,
+  jump: false,
 };
 
+const mouse = {
+  x: WIDTH / 2,
+  y: FLOOR_Y - 80,
+  inside: false,
+  clickRipples: [],
+};
+
+let statusMessage = "";
+let statusTimer = 0;
+
+function showStatus(text) {
+  statusMessage = text;
+  statusTimer = 2.4;
+}
+
+function getCanvasCoords(e) {
+  const rect = canvas.getBoundingClientRect();
+  const scaleX = WIDTH / rect.width;
+  const scaleY = HEIGHT / rect.height;
+  return {
+    x: (e.clientX - rect.left) * scaleX,
+    y: (e.clientY - rect.top) * scaleY,
+  };
+}
+
 window.addEventListener("keydown", (e) => {
-  if (e.code === "ArrowLeft" || e.code === "KeyA") keys.left = true;
-  if (e.code === "ArrowRight" || e.code === "KeyD") keys.right = true;
+  if (e.code === "ArrowLeft" || e.code === "KeyA") {
+    keys.left = true;
+    player.targetX = null;
+  }
+  if (e.code === "ArrowRight" || e.code === "KeyD") {
+    keys.right = true;
+    player.targetX = null;
+  }
+  if (e.code === "ArrowUp" || e.code === "KeyW") keys.up = true;
+  if (e.code === "ArrowDown" || e.code === "KeyS") keys.down = true;
+  if (e.code === "Space") {
+    keys.jump = true;
+    e.preventDefault();
+  }
 });
 
 window.addEventListener("keyup", (e) => {
   if (e.code === "ArrowLeft" || e.code === "KeyA") keys.left = false;
   if (e.code === "ArrowRight" || e.code === "KeyD") keys.right = false;
+  if (e.code === "ArrowUp" || e.code === "KeyW") keys.up = false;
+  if (e.code === "ArrowDown" || e.code === "KeyS") keys.down = false;
+  if (e.code === "Space") keys.jump = false;
+});
+
+canvas.addEventListener("mousemove", (e) => {
+  const pos = getCanvasCoords(e);
+  mouse.x = pos.x;
+  mouse.y = pos.y;
+  mouse.inside = true;
+});
+
+canvas.addEventListener("mouseleave", () => {
+  mouse.inside = false;
+});
+
+canvas.addEventListener("mousedown", (e) => {
+  const pos = getCanvasCoords(e);
+  mouse.x = pos.x;
+  mouse.y = pos.y;
+
+  // Add click ripple feedback
+  mouse.clickRipples.push({ x: pos.x, y: pos.y, r: 4, alpha: 0.9 });
+
+  // Check if clicking the central vertical shaft / capsule
+  const capsuleY = 265 + Math.sin(elapsedTime * 0.55) * 48;
+  if (Math.hypot(pos.x - SHAFT_X, pos.y - capsuleY) < 34) {
+    player.interactPulse = 1;
+    showStatus("Hypsometer capsule reading: 1,428 m altitude");
+    return;
+  }
+
+  // Check if clicking left or right console pedestal
+  if (
+    Math.hypot(pos.x - 360, pos.y - (FLOOR_Y - 18)) < 26 ||
+    Math.hypot(pos.x - (WIDTH - 360), pos.y - (FLOOR_Y - 18)) < 26
+  ) {
+    player.interactPulse = 1;
+    showStatus("Console synced with dome slit alignment");
+    return;
+  }
+
+  // Otherwise, walk toward clicked X position
+  player.targetX = Math.max(76, Math.min(WIDTH - 76, pos.x));
 });
 
 let lastTime = 0;
 let elapsedTime = 0;
 let animationFrameId = null;
 
+function findNearbyLadder() {
+  for (const ladder of LADDERS) {
+    if (
+      Math.abs(player.x - ladder.x) < 18 &&
+      player.y >= ladder.topY - 6 &&
+      player.y <= ladder.bottomY + 6
+    ) {
+      return ladder;
+    }
+  }
+  return null;
+}
+
 function update(dt) {
   elapsedTime += dt;
 
-  // Player movement along central walkway
+  if (statusTimer > 0) statusTimer = Math.max(0, statusTimer - dt);
+  if (player.interactPulse > 0) player.interactPulse = Math.max(0, player.interactPulse - dt * 2);
+
+  // Update mouse click ripples
+  for (let i = mouse.clickRipples.length - 1; i >= 0; i--) {
+    const ripple = mouse.clickRipples[i];
+    ripple.r += dt * 78;
+    ripple.alpha -= dt * 1.9;
+    if (ripple.alpha <= 0) mouse.clickRipples.splice(i, 1);
+  }
+
+  // Horizontal input (keyboard overrides click-to-move)
   let dir = 0;
   if (keys.left) dir -= 1;
   if (keys.right) dir += 1;
 
-  if (dir !== 0) {
-    player.x += dir * player.speed * dt;
-    player.facing = dir;
-    player.isMoving = true;
-    player.walkCycle += dt * 10;
-  } else {
-    player.isMoving = false;
+  if (dir === 0 && player.targetX !== null && !player.isClimbing) {
+    const dx = player.targetX - player.x;
+    if (Math.abs(dx) > 6) {
+      dir = Math.sign(dx);
+    } else {
+      player.targetX = null;
+    }
   }
 
-  // Clamp inside observatory walls
-  player.x = Math.max(76, Math.min(WIDTH - 76, player.x));
+  // Ladder climbing check
+  const ladder = findNearbyLadder();
+  if (ladder && (keys.up || keys.down)) {
+    player.isClimbing = true;
+    player.isGrounded = false;
+    player.targetX = null;
+    player.x += (ladder.x - player.x) * Math.min(1, dt * 12);
+    player.vy = (keys.up ? -1 : 1) * player.climbSpeed;
+  } else if (player.isClimbing) {
+    if (!ladder) {
+      player.isClimbing = false;
+    } else {
+      player.vy = 0;
+      if (dir !== 0) {
+        player.isClimbing = false;
+      }
+    }
+  }
+
+  if (player.isClimbing) {
+    player.y += player.vy * dt;
+    if (ladder) {
+      if (player.y <= ladder.topY) {
+        player.y = ladder.topY;
+        player.isClimbing = false;
+        player.isGrounded = true;
+        player.vy = 0;
+      } else if (player.y >= ladder.bottomY) {
+        player.y = ladder.bottomY;
+        player.isClimbing = false;
+        player.isGrounded = true;
+        player.vy = 0;
+      }
+    }
+    player.isMoving = Math.abs(player.vy) > 5;
+    if (player.isMoving) player.walkCycle += dt * 9;
+  } else {
+    // Horizontal movement
+    player.vx = dir * player.speed;
+    player.x += player.vx * dt;
+    player.x = Math.max(76, Math.min(WIDTH - 76, player.x));
+
+    if (dir !== 0) {
+      player.facing = dir;
+      player.isMoving = true;
+      player.walkCycle += dt * 11;
+    } else {
+      player.isMoving = false;
+      if (mouse.inside) {
+        player.facing = mouse.x >= player.x ? 1 : -1;
+      }
+    }
+
+    // Jumping
+    if (keys.jump && player.isGrounded) {
+      player.vy = player.jumpForce;
+      player.isGrounded = false;
+      keys.jump = false;
+    }
+
+    // Gravity & platform landing
+    const prevY = player.y;
+    player.vy += player.gravity * dt;
+    player.y += player.vy * dt;
+    player.isGrounded = false;
+
+    for (const p of PLATFORMS) {
+      if (
+        player.x >= p.startX &&
+        player.x <= p.endX &&
+        player.vy >= 0 &&
+        prevY <= p.y + 4 &&
+        player.y >= p.y
+      ) {
+        player.y = p.y;
+        player.vy = 0;
+        player.isGrounded = true;
+        break;
+      }
+    }
+  }
 
   // Drift dust motes
   for (const mote of dustMotes) {
@@ -498,55 +710,172 @@ function drawConsolePedestal(x, floorY) {
 }
 
 function drawPlayer() {
-  const bob = player.isMoving ? Math.abs(Math.sin(player.walkCycle)) * 3 : Math.sin(elapsedTime * 2.5) * 0.8;
+  const bob = player.isClimbing
+    ? 0
+    : player.isMoving && player.isGrounded
+      ? Math.abs(Math.sin(player.walkCycle)) * 3.5
+      : player.isGrounded
+        ? Math.sin(elapsedTime * 2.5) * 0.9
+        : 0;
   const x = player.x;
   const y = player.y - bob;
 
   ctx.save();
   ctx.translate(x, y);
+
+  // Soft lantern light aura around the player
+  const auraRadius = 56 + player.interactPulse * 34;
+  const aura = ctx.createRadialGradient(
+    player.facing * 12,
+    -24,
+    2,
+    player.facing * 12,
+    -24,
+    auraRadius
+  );
+  aura.addColorStop(0, "rgba(255, 215, 130, 0.34)");
+  aura.addColorStop(0.55, "rgba(255, 175, 85, 0.1)");
+  aura.addColorStop(1, "rgba(255, 175, 85, 0)");
+  ctx.fillStyle = aura;
+  ctx.beginPath();
+  ctx.arc(player.facing * 12, -24, auraRadius, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Ground shadow when near floor/balcony
+  if (player.isGrounded) {
+    ctx.fillStyle = "rgba(0, 0, 0, 0.38)";
+    ctx.beginPath();
+    ctx.ellipse(0, bob, 13, 4.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
   ctx.scale(player.facing, 1);
 
-  // Ground shadow
-  ctx.fillStyle = "rgba(0, 0, 0, 0.35)";
-  ctx.beginPath();
-  ctx.ellipse(0, bob, 11, 4, 0, 0, Math.PI * 2);
-  ctx.fill();
-
   // Legs
-  const stride = player.isMoving ? Math.sin(player.walkCycle) * 5 : 0;
+  const stride = player.isMoving && player.isGrounded
+    ? Math.sin(player.walkCycle) * 6
+    : player.isClimbing
+      ? Math.sin(player.walkCycle) * 4
+      : !player.isGrounded
+        ? 3
+        : 0;
   ctx.strokeStyle = "#cbd5e1";
-  ctx.lineWidth = 4;
+  ctx.lineWidth = 4.2;
   ctx.lineCap = "round";
   ctx.beginPath();
-  ctx.moveTo(-3, -12);
-  ctx.lineTo(-3 - stride, -1);
-  ctx.moveTo(3, -12);
-  ctx.lineTo(3 + stride, -1);
+  ctx.moveTo(-3.5, -13);
+  ctx.lineTo(-3.5 - stride, -1.5);
+  ctx.moveTo(3.5, -13);
+  ctx.lineTo(3.5 + stride, -1.5);
   ctx.stroke();
 
-  // Coat / torso
-  ctx.fillStyle = "#3a6ea5";
+  // Boots
+  ctx.fillStyle = "#1e293b";
+  ctx.fillRect(-6.5 - stride, -3, 7, 3.5);
+  ctx.fillRect(0.5 + stride, -3, 7, 3.5);
+
+  // Trailing scarf
+  const scarfWave = Math.sin(elapsedTime * 6 + (player.isMoving ? 1.5 : 0)) * (player.isMoving ? 4 : 1.5);
+  ctx.strokeStyle = "#d9a452";
+  ctx.lineWidth = 4;
   ctx.beginPath();
-  ctx.roundRect(-8, -32, 16, 22, 4);
+  ctx.moveTo(-5, -31);
+  ctx.quadraticCurveTo(-13, -29 + scarfWave, -18, -24 + scarfWave * 1.2);
+  ctx.stroke();
+
+  // Explorer coat / torso
+  ctx.fillStyle = "#2f5f94";
+  ctx.beginPath();
+  ctx.roundRect(-9, -34, 18, 23, 5);
   ctx.fill();
 
-  // Brass scarf accent
+  // Coat lapel / brass buttons
+  ctx.fillStyle = "#1d3d63";
+  ctx.fillRect(1, -32, 3, 19);
+  ctx.fillStyle = "#e0b366";
+  ctx.fillRect(1.5, -27, 2, 2);
+  ctx.fillRect(1.5, -21, 2, 2);
+
+  // Scarf collar
   ctx.fillStyle = "#d9a452";
-  ctx.fillRect(-7, -32, 14, 4);
+  ctx.fillRect(-8, -34, 16, 4.5);
+
+  // Arm holding brass lantern aiming slightly toward mouse
+  const aimAngle = mouse.inside
+    ? Math.atan2(mouse.y - (y - 24), (mouse.x - x) * player.facing)
+    : 0;
+  const clampedAim = Math.max(-0.55, Math.min(0.55, aimAngle));
+
+  ctx.save();
+  ctx.translate(4, -27);
+  ctx.rotate(clampedAim);
+  ctx.strokeStyle = "#3a6ea5";
+  ctx.lineWidth = 4.2;
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  ctx.lineTo(10, 2);
+  ctx.stroke();
+
+  // Tiny handheld lantern
+  ctx.fillStyle = "#b88948";
+  ctx.fillRect(10, -2, 5, 7);
+  ctx.fillStyle = "#ffe9b8";
+  ctx.fillRect(11, 0, 3, 4);
+  ctx.restore();
 
   // Head
   ctx.fillStyle = "#f1d2b6";
   ctx.beginPath();
-  ctx.arc(0, -40, 7, 0, Math.PI * 2);
+  ctx.arc(0, -42, 7.5, 0, Math.PI * 2);
   ctx.fill();
 
-  // Eye
-  ctx.fillStyle = "#111827";
+  // Observatory cap / brim
+  ctx.fillStyle = "#1e293b";
   ctx.beginPath();
-  ctx.arc(3, -41, 1.4, 0, Math.PI * 2);
+  ctx.arc(0, -44, 7.8, Math.PI, 0);
+  ctx.fill();
+  ctx.fillStyle = "#b88948";
+  ctx.fillRect(-8, -45, 19, 2.5);
+
+  // Eye tracking mouse direction slightly
+  ctx.fillStyle = "#0f172a";
+  ctx.beginPath();
+  ctx.arc(3.2, -41.5, 1.45, 0, Math.PI * 2);
   ctx.fill();
 
   ctx.restore();
+
+  // Target marker if click-to-move is active
+  if (player.targetX !== null && !player.isClimbing) {
+    const pulse = 0.5 + 0.5 * Math.sin(elapsedTime * 8);
+    ctx.strokeStyle = `rgba(217, 164, 82, ${(0.45 + pulse * 0.4).toFixed(2)})`;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(player.targetX - 7, FLOOR_Y - 1);
+    ctx.lineTo(player.targetX + 7, FLOOR_Y - 1);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(player.targetX, FLOOR_Y - 8 - pulse * 3, 3, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+}
+
+function drawMouseEffects() {
+  for (const ripple of mouse.clickRipples) {
+    ctx.strokeStyle = `rgba(235, 195, 120, ${ripple.alpha.toFixed(2)})`;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(ripple.x, ripple.y, ripple.r, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  if (mouse.inside) {
+    ctx.strokeStyle = "rgba(220, 235, 255, 0.32)";
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.arc(mouse.x, mouse.y, 9, 0, Math.PI * 2);
+    ctx.stroke();
+  }
 }
 
 function drawDustMotes() {
@@ -564,9 +893,25 @@ function drawHUD() {
   ctx.textAlign = "left";
   ctx.fillText("ECLIPSE HYPSOMETER  •  OBSERVATORY DECK", 22, 28);
 
-  ctx.fillStyle = "rgba(170, 190, 215, 0.6)";
+  ctx.fillStyle = "rgba(170, 190, 215, 0.65)";
   ctx.textAlign = "right";
-  ctx.fillText("Move: A / D or ← / →", WIDTH - 22, 28);
+  ctx.fillText("A/D: Move  •  W/S: Climb  •  Space: Jump  •  Click: Move/Inspect", WIDTH - 22, 28);
+
+  if (statusTimer > 0 && statusMessage) {
+    const alpha = Math.min(1, statusTimer * 1.2);
+    ctx.fillStyle = `rgba(17, 24, 39, ${(alpha * 0.85).toFixed(2)})`;
+    ctx.strokeStyle = `rgba(184, 137, 72, ${(alpha * 0.9).toFixed(2)})`;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.roundRect(WIDTH / 2 - 180, 48, 360, 32, 6);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = `rgba(255, 232, 185, ${alpha.toFixed(2)})`;
+    ctx.font = "500 13px system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText(statusMessage, WIDTH / 2, 68);
+  }
 }
 
 function render() {
@@ -580,6 +925,7 @@ function render() {
   drawCentralWalkway();
   drawPlayer();
   drawDustMotes();
+  drawMouseEffects();
   drawHUD();
 }
 
