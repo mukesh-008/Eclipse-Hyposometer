@@ -160,6 +160,39 @@ let statusTimer = 0;
 let alertLevel = 0;    // 0..100
 let currentLevel = 1;  // Observatory calibration level
 
+// Sound-sensitive sentinel patrolling the central walkway
+const sentinel = {
+  x: 680,
+  y: FLOOR_Y,
+  facing: -1,
+  speed: 62,
+  alertSpeed: 108,
+  state: "patrol", // "patrol" | "investigate" | "alert"
+  noiseX: 680,
+  stateTimer: 0,
+  hearingRange: 185,
+  bobPhase: 0,
+};
+
+const soundRings = [];
+
+function emitSound(x, y, radius, loudness = 1) {
+  soundRings.push({ x, y, r: 6, maxR: radius, alpha: 0.7 });
+  const dist = Math.hypot(x - sentinel.x, y - sentinel.y);
+  if (dist <= sentinel.hearingRange * loudness) {
+    sentinel.noiseX = Math.max(90, Math.min(WIDTH - 90, x));
+    if (dist < 105 && loudness >= 0.9) {
+      sentinel.state = "alert";
+      sentinel.stateTimer = 2.8;
+      alertLevel = Math.min(100, alertLevel + 28);
+      if (statusTimer <= 0) showStatus("Sentinel ALERT! Stay still or climb a ladder.");
+    } else if (sentinel.state !== "alert") {
+      sentinel.state = "investigate";
+      sentinel.stateTimer = 3.2;
+    }
+  }
+}
+
 // Creeping solar penumbra shadow front (gradually covers observatory from edges)
 const penumbraFront = {
   coverage: 0.08,   // 0..0.72 fraction of each side
@@ -431,6 +464,7 @@ function update(dt) {
       player.vy = player.jumpForce;
       player.isGrounded = false;
       keys.jump = false;
+      emitSound(player.x, player.y, 130, 1.15);
     }
 
     // Gravity & platform landing
@@ -538,6 +572,41 @@ function update(dt) {
     penumbraFront.coverage = Math.max(0.05, penumbraFront.coverage - penumbraFront.pushBackRate * dt);
   } else {
     penumbraFront.coverage = Math.min(0.68, penumbraFront.coverage + penumbraFront.creepRate * dt);
+  }
+
+  // Subtle footsteps noise when walking on the central walkway
+  if (player.isMoving && player.isGrounded && Math.abs(player.y - FLOOR_Y) < 4) {
+    if (Math.random() < dt * 2.4) {
+      emitSound(player.x, player.y - 4, 82, 0.75);
+    }
+  }
+
+  // Update sound rings
+  for (let i = soundRings.length - 1; i >= 0; i--) {
+    const sr = soundRings[i];
+    sr.r += dt * 115;
+    sr.alpha = Math.max(0, 0.65 * (1 - sr.r / sr.maxR));
+    if (sr.r >= sr.maxR) soundRings.splice(i, 1);
+  }
+
+  // Update sound-sensitive patrolling sentinel on the central walkway
+  sentinel.bobPhase += dt * (sentinel.state === "alert" ? 8 : 4);
+  if (sentinel.stateTimer > 0) {
+    sentinel.stateTimer = Math.max(0, sentinel.stateTimer - dt);
+    if (sentinel.stateTimer === 0) sentinel.state = "patrol";
+  }
+
+  if (sentinel.state === "patrol") {
+    sentinel.x += sentinel.facing * sentinel.speed * dt;
+    if (sentinel.x <= 115) sentinel.facing = 1;
+    if (sentinel.x >= WIDTH - 115) sentinel.facing = -1;
+  } else {
+    const dx = sentinel.noiseX - sentinel.x;
+    if (Math.abs(dx) > 8) {
+      sentinel.facing = Math.sign(dx);
+      const spd = sentinel.state === "alert" ? sentinel.alertSpeed : sentinel.speed * 1.3;
+      sentinel.x += sentinel.facing * spd * dt;
+    }
   }
 
   // Alert meter rises slowly when beam is far out of alignment or penumbra closes in
@@ -1647,6 +1716,74 @@ function drawHypsometerPanel() {
   );
 }
 
+function drawSentinel() {
+  // Draw expanding sound rings first
+  for (const sr of soundRings) {
+    ctx.strokeStyle = `rgba(125, 211, 252, ${sr.alpha.toFixed(2)})`;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(sr.x, sr.y, sr.r, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  const bob = Math.sin(sentinel.bobPhase) * 2.5;
+  const sx = sentinel.x;
+  const sy = sentinel.y - 26 + bob;
+
+  ctx.save();
+  ctx.translate(sx, sy);
+
+  // Subtle acoustic scan cone
+  const coneColor =
+    sentinel.state === "alert"
+      ? "rgba(239, 68, 68, 0.22)"
+      : sentinel.state === "investigate"
+        ? "rgba(245, 158, 11, 0.16)"
+        : "rgba(103, 199, 255, 0.11)";
+  ctx.fillStyle = coneColor;
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  ctx.lineTo(sentinel.facing * 95, -28);
+  ctx.lineTo(sentinel.facing * 95, 26);
+  ctx.closePath();
+  ctx.fill();
+
+  // Drone / automaton chassis
+  ctx.fillStyle = "#1e293b";
+  ctx.strokeStyle =
+    sentinel.state === "alert"
+      ? "#ef4444"
+      : sentinel.state === "investigate"
+        ? "#f59e0b"
+        : "#64748b";
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.roundRect(-14, -12, 28, 22, 6);
+  ctx.fill();
+  ctx.stroke();
+
+  // Glowing acoustic sensor eye
+  ctx.fillStyle =
+    sentinel.state === "alert"
+      ? "#ef4444"
+      : sentinel.state === "investigate"
+        ? "#facc15"
+        : "#38bdf8";
+  ctx.beginPath();
+  ctx.arc(sentinel.facing * 6, -1, 4.5, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Small state indicator above sentinel
+  if (sentinel.state !== "patrol") {
+    ctx.fillStyle = sentinel.state === "alert" ? "#fca5a5" : "#fde047";
+    ctx.font = "700 11px system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText(sentinel.state === "alert" ? "!" : "?", 0, -18);
+  }
+
+  ctx.restore();
+}
+
 function drawCreepingPenumbra() {
   const shadowW = WIDTH * 0.5 * penumbraFront.coverage;
   if (shadowW <= 2) return;
@@ -1685,6 +1822,7 @@ function render() {
   drawBalconies();
   drawRestrictedZones();
   drawCentralWalkway();
+  drawSentinel();
   drawPlayer();
   drawDustMotes();
   drawCreepingPenumbra();
