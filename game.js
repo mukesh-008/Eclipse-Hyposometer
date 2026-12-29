@@ -177,6 +177,29 @@ let alertLevel = 0;    // 0..100
 let currentLevel = 1;  // Observatory calibration level
 let levelTimeLeft = 90; // Tighter countdown per level (seconds)
 let score = 0;         // Player score
+let gameState = "playing"; // "playing" | "win" | "lose"
+let endReason = "";
+
+function restartGame() {
+  gameState = "playing";
+  endReason = "";
+  currentLevel = 1;
+  score = 0;
+  alertLevel = 0;
+  levelTimeLeft = 90;
+  playerNoise = 0;
+  sentinelDetection = 0;
+  sentinel.x = 680;
+  sentinel.state = "patrol";
+  sentinel.speed = 62;
+  sentinel.alertSpeed = 108;
+  sentinel.hearingRange = 185;
+  penumbraFront.coverage = 0.08;
+  shaft.splitLanes = false;
+  shaft.holdRequired = 0.9;
+  resetTutorial();
+  showStatus("Game restarted — good luck!");
+}
 
 // Sound-sensitive sentinel patrolling the central walkway
 const sentinel = {
@@ -399,8 +422,8 @@ window.addEventListener("keydown", (e) => {
     hypsometer.switches.penumbraAuto.on = !hypsometer.switches.penumbraAuto.on;
     showStatus(`Penumbra auto-track ${hypsometer.switches.penumbraAuto.on ? "ON" : "OFF"}`);
   }
-  if (e.code === "Enter" && tutorial.completed) resetTutorial();
-  if (e.code === "KeyN") loadNextPuzzle();
+  if (e.code === "Enter" && (tutorial.completed || gameState !== "playing")) restartGame();
+  if (e.code === "KeyN" && gameState === "playing") loadNextPuzzle();
 });
 
 window.addEventListener("keyup", (e) => {
@@ -443,6 +466,12 @@ canvas.addEventListener("mousedown", (e) => {
   const pos = getCanvasCoords(e);
   mouse.x = pos.x;
   mouse.y = pos.y;
+
+  // Click anywhere on win/lose screen to instant restart
+  if (gameState !== "playing") {
+    restartGame();
+    return;
+  }
 
   // Check if dragging Umbra or Penumbra alignment sliders
   const hitSlider = hitTestSlider(pos.x, pos.y);
@@ -522,6 +551,8 @@ function update(dt) {
 
   if (statusTimer > 0) statusTimer = Math.max(0, statusTimer - dt);
   if (player.interactPulse > 0) player.interactPulse = Math.max(0, player.interactPulse - dt * 2);
+
+  if (gameState !== "playing") return;
 
   // Update mouse click ripples
   for (let i = mouse.clickRipples.length - 1; i >= 0; i--) {
@@ -675,6 +706,8 @@ function update(dt) {
         if (Math.abs(player.y - zone.y) < 18 && player.x >= zone.x && player.x <= zone.endX) {
           tutorial.zoneVisited = true;
           tutorial.completed = true;
+          gameState = "win";
+          endReason = `Level ${currentLevel} Complete!`;
           showStatus("Tutorial room complete! All basic hypsometer systems verified.");
           break;
         }
@@ -684,9 +717,14 @@ function update(dt) {
 
   if (!shaft.allComplete) {
     levelTimeLeft = Math.max(0, levelTimeLeft - dt);
-    if (levelTimeLeft === 0 && statusTimer <= 0) {
-      showStatus("Time expired! Press N to retry with fresh timer.");
+    if (levelTimeLeft === 0) {
+      gameState = "lose";
+      endReason = "Time expired before calibration completed.";
     }
+  }
+  if (alertLevel >= 100 && gameState === "playing") {
+    gameState = "lose";
+    endReason = "Observatory alert reached 100%!";
   }
 
   // Update vertical shaft capsule elevation (R/F left lane, T/G right lane in Level 2+)
@@ -2128,6 +2166,52 @@ function drawCreepingPenumbra() {
   ctx.restore();
 }
 
+function drawEndScreen() {
+  if (gameState === "playing") return;
+
+  ctx.save();
+  ctx.fillStyle = "rgba(4, 8, 18, 0.78)";
+  ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
+  const isWin = gameState === "win";
+  const accent = isWin ? "#4ade80" : "#ef4444";
+
+  ctx.fillStyle = "rgba(15, 23, 42, 0.96)";
+  ctx.strokeStyle = accent;
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.roundRect(WIDTH / 2 - 200, HEIGHT / 2 - 110, 400, 220, 12);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = accent;
+  ctx.font = "700 28px system-ui, sans-serif";
+  ctx.textAlign = "center";
+  ctx.fillText(isWin ? "CALIBRATION COMPLETE" : "MISSION FAILED", WIDTH / 2, HEIGHT / 2 - 58);
+
+  ctx.fillStyle = "#cbd5e1";
+  ctx.font = "500 14px system-ui, sans-serif";
+  ctx.fillText(endReason, WIDTH / 2, HEIGHT / 2 - 22);
+
+  ctx.fillStyle = "#facc15";
+  ctx.font = "700 20px system-ui, sans-serif";
+  ctx.fillText(`FINAL SCORE: ${score}`, WIDTH / 2, HEIGHT / 2 + 18);
+
+  // Restart button visual
+  ctx.fillStyle = isWin ? "rgba(34, 197, 94, 0.22)" : "rgba(239, 68, 68, 0.22)";
+  ctx.strokeStyle = accent;
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.roundRect(WIDTH / 2 - 115, HEIGHT / 2 + 46, 230, 38, 8);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = "#f8fafc";
+  ctx.font = "600 14px system-ui, sans-serif";
+  ctx.fillText("Click or Press Enter to Restart", WIDTH / 2, HEIGHT / 2 + 70);
+  ctx.restore();
+}
+
 function render() {
   ctx.clearRect(0, 0, WIDTH, HEIGHT);
 
@@ -2146,6 +2230,7 @@ function render() {
   drawMouseEffects();
   drawHUD();
   drawHypsometerPanel();
+  drawEndScreen();
 }
 
 function gameLoop(timestamp) {
